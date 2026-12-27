@@ -10,12 +10,14 @@ import os
 import logging
 import json
 import uuid
+import re
+import secrets
 from datetime import datetime, timezone
 from collections import Counter
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -25,6 +27,7 @@ from evaluation import evaluate_retrieval
 from answer_evaluation import evaluate_answers
 from grounding_evaluation import evaluate_grounding
 from rag import generate_answer, generate_answer_stream
+import storage
 from storage import (
     delete_document, get_workflow_run, initialize_database,
     list_workflow_runs, load_documents, save_documents, save_workflow_run,
@@ -37,6 +40,37 @@ logger = logging.getLogger(__name__)
 MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 MAX_TOTAL_UPLOAD_SIZE = 25 * 1024 * 1024
 MAX_FILES_PER_REQUEST = 10
+TENANT_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")
+PUBLIC_PATHS = {"/health", "/docs", "/openapi.json", "/redoc"}
+
+
+def configured_api_keys() -> dict[str, str]:
+    """Load tenant-to-key mappings from the environment without logging secrets."""
+    raw = os.getenv("KNOWLEDGEOPS_API_KEYS", "").strip()
+    if not raw:
+        return {}
+    try:
+        values = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("KNOWLEDGEOPS_API_KEYS must contain a valid JSON object.") from exc
+    if not isinstance(values, dict) or not values:
+        raise RuntimeError("KNOWLEDGEOPS_API_KEYS must be a non-empty JSON object.")
+    for tenant_id, api_key in values.items():
+        if not isinstance(tenant_id, str) or not TENANT_ID_PATTERN.fullmatch(tenant_id):
+            raise RuntimeError("API key tenant identifiers must be valid slugs.")
+        if not isinstance(api_key, str) or len(api_key) < 32:
+            raise RuntimeError("Each API key must contain at least 32 characters.")
+    return values
+
+
+def validate_auth_configuration() -> dict[str, str]:
+    keys = configured_api_keys()
+    environment = os.getenv("KNOWLEDGEOPS_ENVIRONMENT", "development").lower()
+    if not keys and environment not in {"development", "test"}:
+        raise RuntimeError(
+            "Configure KNOWLEDGEOPS_API_KEYS before running outside development."
+        )
+    return keys
 
 
 app = FastAPI(
@@ -59,6 +93,46 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def authenticate_tenant(request: Request, call_next):
+    """Authenticate tenant API keys and isolate each request's storage context."""
+    if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+        return await call_next(request)
+
+    try:
+        keys = validate_auth_configuration()
+    except RuntimeError:
+        logger.exception("API authentication is misconfigured")
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "API authentication is not configured correctly."},
+        )
+
+    tenant_id = "default"
+    if keys:
+        presented_key = request.headers.get("X-API-Key", "")
+        tenant_id = next(
+            (
+                candidate
+                for candidate, configured_key in keys.items()
+                if presented_key and secrets.compare_digest(presented_key, configured_key)
+            ),
+            None,
+        )
+        if tenant_id is None:
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "A valid X-API-Key header is required."},
+                headers={"WWW-Authenticate": "ApiKey"},
+            )
+
+    token = storage.set_current_tenant(tenant_id)
+    try:
+        return await call_next(request)
+    finally:
+        storage.reset_current_tenant(token)
 
 
 class SearchRequest(BaseModel):
@@ -95,6 +169,11 @@ class WorkflowReviewRequest(BaseModel):
 
 @app.on_event("startup")
 def startup() -> None:
+    validate_auth_configuration()
+    if not configured_api_keys():
+        logger.warning(
+            "API authentication is disabled in development; bind the API to localhost only."
+        )
     initialize_database()
 
 
