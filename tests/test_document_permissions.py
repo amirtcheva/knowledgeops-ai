@@ -136,7 +136,9 @@ def test_workflow_and_evaluation_history_are_principal_scoped(tmp_path, monkeypa
         )["status"] == "needs_review"
         assert storage.list_workflow_runs(subject="bob", role="viewer") == []
         assert storage.get_workflow_run("alice-run", subject="bob", role="viewer") is None
-        assert storage.list_workflow_runs(subject="alice", role="operator")[0]["run_id"] == "alice-run"
+        assert {run["run_id"] for run in storage.list_workflow_runs(subject="alice", role="operator")} == {
+            "alice-run", "flagged-run"
+        }
         assert storage.get_workflow_run("alice-run", subject="alice", role="operator")["answer"] == "Private answer"
         assert storage.list_evaluation_runs(subject="bob", role="viewer") == []
         assert storage.get_evaluation_run("alice-eval", subject="bob", role="viewer") is None
