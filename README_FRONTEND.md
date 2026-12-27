@@ -1,6 +1,6 @@
 # KnowledgeOps AI frontend
 
-The Next.js application provides the first web workspace for the existing FastAPI knowledge engine.
+The Next.js application provides the web workspace for the FastAPI knowledge engine, including browser-based OIDC sessions when configured.
 
 ## Requirements
 - Node.js 20.9 or later
@@ -23,4 +23,8 @@ Open http://localhost:3000. The frontend expects the API at `http://localhost:80
 - Grounded Q&A with retrieved source context
 - Streaming answers and browser-persisted multi-conversation history
 
-This is an early local-development UI. The API supports tenant API keys and isolated local SQLite files, but the frontend does not provide user sign-in or per-user roles. Do not expose it publicly; `NEXT_PUBLIC_API_KEY` is browser-visible and is only a local-development convenience.
+### OIDC browser sign-in
+
+When the API has OIDC configured, the shared header controls show **Sign in with SSO**. The browser is redirected to the API's `/auth/login` endpoint; after successful provider authentication, the API redirects back to the configured `KNOWLEDGEOPS_WEB_ORIGIN`. The frontend then sends its HttpOnly session cookie on API calls. Sign-out clears the local API session. Configure the identity provider and API session settings in the main README; the frontend origin must be included exactly in the API's `CORS_ORIGINS` allowlist.
+
+The UI displays the authenticated subject and role. The API remains authoritative for permissions; hiding a control in the browser is never treated as an authorization check. `NEXT_PUBLIC_API_KEY` is retained only for local development and service-free demos. Do not expose the API or frontend publicly until HTTPS, identity-provider settings, exact CORS origins, and the remaining document-level access controls are configured.
