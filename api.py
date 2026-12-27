@@ -87,11 +87,17 @@ def configured_api_keys() -> dict[str, list[dict[str, str]]]:
             api_key = entry.get("key")
             subject = entry.get("subject")
             role = entry.get("role")
-            if not isinstance(api_key, str) or len(api_key) < 32:
-                raise RuntimeError("Each API key must contain at least 32 characters.")
+            if (
+                not isinstance(api_key, str)
+                or len(api_key) < 32
+                or not api_key.strip()
+                or api_key != api_key.strip()
+            ):
+                raise RuntimeError("Each API key must contain at least 32 non-padded characters.")
             if not isinstance(subject, str) or not subject.strip() or len(subject) > 128:
                 raise RuntimeError("Each principal needs a non-empty subject of at most 128 characters.")
-            if role not in ALLOWED_ROLES:
+            subject = subject.strip()
+            if not isinstance(role, str) or role not in ALLOWED_ROLES:
                 raise RuntimeError("Principal roles must be admin, operator, reviewer, or viewer.")
             if api_key in seen_keys:
                 raise RuntimeError("Each principal must use a unique API key.")
