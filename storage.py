@@ -1,5 +1,4 @@
 import sqlite3
-import re
 import json
 import os
 import re
@@ -88,6 +87,7 @@ def _connect():
 
 
 def initialize_database():
+    created_at_default = 'CURRENT_TIMESTAMP::text' if _uses_postgres() else 'CURRENT_TIMESTAMP'
     document_id_type = "BIGSERIAL PRIMARY KEY" if _uses_postgres() else "INTEGER PRIMARY KEY AUTOINCREMENT"
     with _connect() as connection:
         connection.execute(f"""
@@ -114,7 +114,7 @@ def initialize_database():
                 plan_json TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
-        """)
+        """.replace("DEFAULT CURRENT_TIMESTAMP", f"DEFAULT {created_at_default}"))
         if _uses_postgres():
             workflow_columns = {
                 row["column_name"] for row in connection.execute(
@@ -148,7 +148,7 @@ def initialize_database():
                 metrics_json TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
-        """)
+        """.replace("DEFAULT CURRENT_TIMESTAMP", f"DEFAULT {created_at_default}"))
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_evaluation_runs_created_at
             ON evaluation_runs(created_at DESC)
