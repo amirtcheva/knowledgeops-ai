@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from document_processor import chunk_text, extract_text
+from agent_workflows import run_research_workflow
 from rag import generate_answer
 from storage import delete_document, initialize_database, load_documents, save_documents
 from vector_store import create_embeddings, search_documents
@@ -63,6 +64,10 @@ class AskRequest(BaseModel):
     conversation_history: list[ConversationMessage] = Field(
         default_factory=list, max_length=12
     )
+
+
+class ResearchWorkflowRequest(AskRequest):
+    top_k: int = Field(default=4, ge=1, le=10)
 
 
 @app.on_event("startup")
@@ -204,3 +209,28 @@ def ask(request: AskRequest) -> dict[str, Any]:
         logger.exception("Answer generation failed")
         raise HTTPException(status_code=503, detail="Answer generation failed.") from exc
     return {"answer": answer, "sources": results}
+
+
+@app.post("/workflows/research")
+def research_workflow(request: ResearchWorkflowRequest) -> dict[str, Any]:
+    """Run retrieval, grounded synthesis, and citation quality review."""
+    documents, sources, embeddings = load_documents()
+    if not documents:
+        raise HTTPException(status_code=409, detail="Upload documents before starting a workflow.")
+
+    history = [
+        message.model_dump() if hasattr(message, "model_dump") else message.dict()
+        for message in request.conversation_history
+    ]
+    try:
+        return run_research_workflow(
+            request.question,
+            documents,
+            sources,
+            embeddings,
+            top_k=request.top_k,
+            conversation_history=history,
+        )
+    except Exception as exc:
+        logger.exception("Research workflow failed")
+        raise HTTPException(status_code=503, detail="Research workflow failed.") from exc
