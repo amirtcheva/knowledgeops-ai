@@ -26,26 +26,45 @@ For hosted model responses, set `GROQ_API_KEY` in your local environment. Otherw
 
 Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your frontend runs somewhere other than the local defaults.
 
-### API authentication and tenant isolation
+### API authentication, roles, and tenant isolation
 
-The API supports tenant-scoped API keys through the server-side `KNOWLEDGEOPS_API_KEYS` environment variable. Configure a JSON object whose keys are tenant slugs and whose values are unique random secrets of at least 32 characters. Send the matching secret in the `X-API-Key` header. For example:
+The API accepts tenant-scoped principal keys through the server-side `KNOWLEDGEOPS_API_KEYS` environment variable. Each principal has a unique key, a stable `subject` identifier, and one role. Keys must be unique and at least 32 characters. Send the key in the `X-API-Key` header.
 
 ```bash
 export KNOWLEDGEOPS_ENVIRONMENT=production
-export KNOWLEDGEOPS_API_KEYS='{"default":"replace-with-a-unique-32-character-or-longer-secret","team-a":"use-a-different-unique-secret-of-32-characters-or-more"}'
+export KNOWLEDGEOPS_API_KEYS='{
+  "default": [
+    {"key":"replace-with-a-long-random-admin-secret","subject":"platform-admin","role":"admin"},
+    {"key":"replace-with-a-different-long-operator-secret","subject":"research-operator","role":"operator"},
+    {"key":"replace-with-a-different-long-reviewer-secret","subject":"compliance-reviewer","role":"reviewer"},
+    {"key":"replace-with-a-different-long-viewer-secret","subject":"read-only-analyst","role":"viewer"}
+  ],
+  "team-a": [
+    {"key":"use-a-separate-tenant-specific-secret-of-32-chars","subject":"team-a-admin","role":"admin"}
+  ]
+}'
 ```
+
+| Role | Permissions |
+|---|---|
+| `viewer` | Read documents, search, ask questions, and inspect workflow/evaluation history |
+| `operator` | Viewer permissions plus upload/delete documents, run research workflows, and run evaluations |
+| `reviewer` | Viewer permissions plus inspect the pending-review queue and approve/reject flagged workflows |
+| `admin` | All permissions |
+
+The review endpoint records the configured principal subject as `reviewer_id`; it no longer accepts reviewer identity from the request body. Existing review databases are migrated with `reviewer_id = "legacy"` for decisions made before this change. The older `{"tenant":"secret"}` configuration format remains supported as a single `admin` service principal, but explicit principal lists are recommended.
 
 All documents, workflow runs, evaluation reports, and review decisions are stored in a separate SQLite database file for the authenticated tenant. The existing `knowledge_base.db` remains the `default` tenant's database; other tenant databases use a tenant-specific filename. A tenant cannot access another tenant's records by changing a document name or run ID. The public `/health` endpoint and API schema documentation are exempt from API-key authentication; data and workflow endpoints require a valid key whenever keys are configured.
 
-For local development, `KNOWLEDGEOPS_ENVIRONMENT` defaults to `development`. If no API keys are configured, requests use the `default` tenant without authentication and the server logs a warning. This bypass is for localhost development only. Any other environment requires configured keys and fails closed if they are missing.
+For local development, `KNOWLEDGEOPS_ENVIRONMENT` defaults to `development`. If no API keys are configured, requests use the `default` tenant with a local `admin` principal and the server logs a warning. This bypass is for localhost development only. Any other environment requires configured keys and fails closed if they are missing.
 
-The browser frontend can send a local development key using `NEXT_PUBLIC_API_KEY` in `.env.local`. **That variable is embedded in the browser bundle and is not a production secret.** Do not deploy a public frontend with a tenant API key compiled into it. A production deployment needs a server-side authentication/session layer or trusted API gateway, secret management, HTTPS, per-user authorization and audit identity. These tenant keys identify a tenant, not an individual user, and do not provide role-based access control.
-
+The browser frontend can send a local development key using `NEXT_PUBLIC_API_KEY` in `.env.local`. Use an `admin` key for all dashboard actions. **That variable is embedded in the browser bundle and is not a production secret.** Do not deploy a public frontend with a tenant API key compiled into it. A production deployment still needs a real identity provider or server-side session layer, secure key provisioning/rotation, HTTPS, per-document authorization, and centralized audit controls. These static API keys assign a subject and role but do not provide interactive sign-in, expiring sessions, or protection against a user sharing their key.
 ## API endpoints
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/health` | Health check |
+| GET | `/health` | Public health check |
+| GET | `/auth/me` | Return the authenticated tenant, principal subject, and role |
 | GET | `/documents` | List indexed documents and chunk counts |
 | POST | `/documents` | Upload PDF/TXT files and index their chunks |
 | DELETE | `/documents/{filename}` | Delete a document |
@@ -118,15 +137,14 @@ Open `/agents/evaluations` from Agent Operations to run retrieval, answer-qualit
 
 ## Security status
 
-The API now supports tenant-scoped API-key authentication and separate local SQLite files per tenant. Production-mode startup fails if API keys are missing; the unauthenticated default-tenant mode is limited to local development. API keys are compared without storing them in the database, and request tenant context is isolated across concurrent requests.
+The API now supports tenant-scoped API-key authentication, configured principal subjects and roles, separate local SQLite files per tenant, and reviewer attribution on workflow decisions. Production-mode startup fails if API keys are missing; the unauthenticated default-tenant mode is limited to local development. API keys are compared without storing them in the database, and request tenant context is isolated across concurrent requests.
 
-This is a security foundation, not a production security certification. The legacy Streamlit UI is disabled outside development because it accesses the default tenant's storage directly. API keys identify tenants rather than individual users. Per-user identity, roles, per-document permissions, authenticated reviewer identity, rate limiting, centralized secret rotation, shared production database controls, and production-grade audit logging remain outstanding. The frontend's `NEXT_PUBLIC_API_KEY` is browser-visible and must only be used for local development. Do not expose the current deployment publicly until a server-side identity/session layer or trusted gateway and the remaining production controls are in place. Do not commit API keys or local database files.
-
+This is a security foundation, not a production security certification. The legacy Streamlit UI is disabled outside development because it accesses the default tenant's storage directly. Static API keys do not provide interactive sign-in, expiring sessions, or strong proof that the configured subject is the human using the key. Per-document permissions, identity-provider integration, secure key rotation, rate limiting, centralized audit logging, and production-grade shared database controls remain outstanding. The frontend's `NEXT_PUBLIC_API_KEY` is browser-visible and must only be used for local development. Do not expose the current deployment publicly until a server-side identity/session layer or trusted gateway and the remaining production controls are in place. Do not commit API keys or local database files.
 ## Roadmap
 
 1. Extract and expose the existing knowledge engine through a stable API.
 2. Build the React + TypeScript application.
 3. Expand the research workflow with richer agent orchestration, human approvals, and durable run history.
 4. Add measurable retrieval and answer-quality evaluation, then surface evaluation trends in Agent Operations.
-5. Move persistence to PostgreSQL/pgvector and add per-user identity, roles, authorization, and production-grade tenant controls.
+5. Move persistence to PostgreSQL/pgvector and integrate OIDC/SSO, per-document authorization, secure credential rotation, and production-grade audit controls.
 6. Add production tracing and deployment automation.

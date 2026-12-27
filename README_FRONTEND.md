@@ -13,7 +13,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. The frontend expects the API at `http://localhost:8000` by default. Set `NEXT_PUBLIC_API_BASE_URL` in `.env.local` if it runs elsewhere. For a local tenant-key setup, set `NEXT_PUBLIC_API_KEY` to the matching API key. This value is bundled into browser JavaScript; use it only for local development, never as a production secret.
+Open http://localhost:3000. The frontend expects the API at `http://localhost:8000` by default. Set `NEXT_PUBLIC_API_BASE_URL` in `.env.local` if it runs elsewhere. For a local tenant-key setup, set `NEXT_PUBLIC_API_KEY` to the matching admin API key so the dashboard can use all features. This value is bundled into browser JavaScript; use it only for local development, never as a production secret.
 
 ## Current capabilities
 - API health and knowledge-base summary
