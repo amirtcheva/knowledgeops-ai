@@ -107,6 +107,55 @@ def run_research_workflow(
         )
     )
 
+    retry_queries: list[str] = []
+    retry_fallback = False
+    if not evidence and not planner_fallback:
+        stage_started_at = _timestamp()
+        stage_started = time.perf_counter()
+        try:
+            retry_queries = plan_research_queries(
+                "Broaden the search for this question because the first searches returned no document evidence. "
+                f"Original question: {question}. Previous searches: {', '.join(queries)}. "
+                "Return alternative wording, related terminology, and likely document phrases."
+            )
+            retry_queries = [query for query in retry_queries if query not in queries]
+            retry_details = (
+                f"Generated {len(retry_queries)} alternative search query(s) after an empty first pass."
+            )
+            retry_status = "completed" if retry_queries else "skipped"
+        except Exception as exc:
+            retry_fallback = True
+            retry_details = f"Adaptive planner unavailable ({type(exc).__name__}); no second search was attempted."
+            retry_status = "fallback"
+        stages.append(
+            _stage(
+                "adaptive_planning",
+                "Research recovery agent",
+                retry_status,
+                stage_started,
+                stage_started_at,
+                retry_details,
+            )
+        )
+        if retry_queries:
+            stage_started_at = _timestamp()
+            stage_started = time.perf_counter()
+            evidence = _retrieve_research_evidence(
+                retry_queries, documents, sources, embeddings, top_k
+            )
+            stages.append(
+                _stage(
+                    "adaptive_research",
+                    "Document retrieval tool",
+                    "completed",
+                    stage_started,
+                    stage_started_at,
+                    f"Executed {len(retry_queries)} recovery search(es) and retained {len(evidence)} unique passage(s).",
+                )
+            )
+
+    all_queries = queries + retry_queries
+
     answer = "I cannot find sufficient evidence in the uploaded documents."
     if evidence:
         stage_started_at = _timestamp()
@@ -163,7 +212,13 @@ def run_research_workflow(
         "answer": answer,
         "sources": evidence,
         "stages": stages,
-        "plan": {"queries": queries, "used_fallback": planner_fallback},
+        "plan": {
+            "queries": all_queries,
+            "initial_queries": queries,
+            "retry_queries": retry_queries,
+            "used_fallback": planner_fallback,
+            "retry_fallback": retry_fallback,
+        },
         "quality": {
             "passed": quality_passed,
             "citations_found": sorted(citations),
@@ -173,7 +228,7 @@ def run_research_workflow(
         },
         "metrics": {
             "retrieved_chunks": len(evidence),
-            "search_queries": len(queries),
+            "search_queries": len(all_queries),
             "elapsed_ms": round((time.perf_counter() - workflow_started) * 1000, 2),
             "token_usage": None,
             "cost_usd": None,
