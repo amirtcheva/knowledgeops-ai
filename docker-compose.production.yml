@@ -47,6 +47,9 @@ services:
       KNOWLEDGEOPS_SESSION_SAME_SITE: ${KNOWLEDGEOPS_SESSION_SAME_SITE:-lax}
       KNOWLEDGEOPS_WEB_ORIGIN: ${KNOWLEDGEOPS_WEB_ORIGIN:-https://localhost}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-knowledgeops-ai-api}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
     expose:
       - "8000"
     volumes:
@@ -61,7 +64,7 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3)"
       interval: 15s
       timeout: 5s
       retries: 10
