@@ -17,7 +17,7 @@ type Stage = {
   duration_ms: number;
   details: string;
 };
-type WorkflowReview = { decision: "approved" | "rejected"; note: string; reviewed_at: string };
+type WorkflowReview = { decision: "approved" | "rejected"; note: string; reviewed_at: string; reviewer_id: string };
 type RunSummary = {
   run_id: string;
   workflow: string;
@@ -277,7 +277,7 @@ export default function AgentOperationsPage() {
               {run.review ? <div className="mt-2">
                 <div className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold ${run.review.decision === "approved" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{run.review.decision === "approved" ? <Check size={12} /> : <X size={12} />}{run.review.decision === "approved" ? "Approved" : "Rejected"}</div>
                 {run.review.note && <p className="mt-2 text-[11px] leading-5 text-[#647168]">{run.review.note}</p>}
-                <p className="mt-2 text-[10px] text-[#87938a]">Recorded {new Date(run.review.reviewed_at).toLocaleString()}</p>
+                <p className="mt-2 text-[10px] text-[#87938a]">Reviewed by {run.review.reviewer_id} · Recorded {new Date(run.review.reviewed_at).toLocaleString()}</p>
               </div> : <>
                 <p className="mt-1 text-[10px] leading-5 text-amber-800">The automated citation check flagged this run. Inspect the answer and evidence before recording a decision.</p>
                 <textarea value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} maxLength={2000} rows={3} placeholder="Optional review note..." className="mt-3 w-full rounded-lg border border-amber-200 bg-white p-2.5 text-xs outline-none focus:border-amber-400" />
