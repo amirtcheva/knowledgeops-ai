@@ -8,16 +8,18 @@ from __future__ import annotations
 import io
 import os
 import logging
+import json
 from collections import Counter
 from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from document_processor import chunk_text, extract_text
 from agent_workflows import run_research_workflow
-from rag import generate_answer
+from rag import generate_answer, generate_answer_stream
 from storage import delete_document, initialize_database, load_documents, save_documents
 from vector_store import create_embeddings, search_documents
 
@@ -209,6 +211,45 @@ def ask(request: AskRequest) -> dict[str, Any]:
         logger.exception("Answer generation failed")
         raise HTTPException(status_code=503, detail="Answer generation failed.") from exc
     return {"answer": answer, "sources": results}
+
+
+@app.post("/ask/stream")
+def ask_stream(request: AskRequest) -> StreamingResponse:
+    """Stream a grounded answer as server-sent JSON events."""
+    documents, sources, embeddings = load_documents()
+    if not documents:
+        raise HTTPException(status_code=409, detail="Upload documents before asking questions.")
+
+    history = [
+        message.model_dump() if hasattr(message, "model_dump") else message.dict()
+        for message in request.conversation_history
+    ]
+    try:
+        results = search_documents(
+            request.question, documents, embeddings, sources=sources, top_k=4
+        )
+    except Exception as exc:
+        logger.exception("Streaming answer retrieval failed")
+        raise HTTPException(status_code=503, detail="Search failed.") from exc
+
+    def events():
+        try:
+            if results:
+                for token in generate_answer_stream(request.question, results, history):
+                    yield f"data: {json.dumps({'event': 'token', 'token': token})}\n\n"
+            else:
+                token = "I cannot find sufficient evidence in the uploaded documents."
+                yield f"data: {json.dumps({'event': 'token', 'token': token})}\n\n"
+            yield f"data: {json.dumps({'event': 'done', 'sources': results})}\n\n"
+        except Exception:
+            logger.exception("Streaming answer generation failed")
+            yield f"data: {json.dumps({'event': 'error', 'message': 'Answer generation failed.'})}\n\n"
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/workflows/research")
