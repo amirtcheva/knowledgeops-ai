@@ -60,6 +60,20 @@ python answer_evaluation.py --dataset evals/demo-answer-dataset.json --top-k 5 -
 
 The answer-quality and grounding-judge evaluations call the configured model provider and may incur usage costs. You can also paste the dataset JSON into Agent Operations → Evaluation Lab and choose the matching evaluation type. Inspect individual failures and false positives/negatives; deterministic phrase coverage and judge agreement are diagnostic signals, not proof of semantic correctness.
 
+## Readiness and distributed tracing
+
+`GET /health` is a liveness probe for the API process. `GET /ready` is a readiness probe that checks the active tenant database and configured rate limiter; it returns HTTP 503 when either dependency is unavailable. Both Compose profiles use the readiness endpoint for API health checks.
+
+Optional OpenTelemetry tracing is enabled only when `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is configured. Point it at an OTLP/HTTP collector endpoint, for example:
+
+```bash
+OTEL_SERVICE_NAME=knowledgeops-ai-api
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector:4318/v1/traces
+OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer-your-collector-token
+```
+
+The API instruments FastAPI request spans and adds the request ID, tenant ID, and principal role as attributes. It deliberately does not add request bodies, document text, API keys, or principal subjects. No collector is bundled; tracing remains off by default and can be connected to an OpenTelemetry-compatible backend of your choice.
+
 ## Run locally
 
 Requirements: Python 3.10+ and the dependencies in `requirements.txt`.
