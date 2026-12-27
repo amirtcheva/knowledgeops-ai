@@ -107,6 +107,7 @@ export default function AgentOperationsPage() {
       const response = await fetch(`${API_BASE}/workflows/runs/${encodeURIComponent(runId)}`);
       if (!response.ok) throw new Error("Could not load the selected workflow run.");
       setRun(await response.json() as ResearchRun);
+      setReviewNote("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the selected workflow run.");
     }
@@ -156,10 +157,17 @@ export default function AgentOperationsPage() {
         throw new Error(body?.detail || `Workflow request failed (${response.status})`);
       }
       setRun(await response.json() as ResearchRun);
-      const historyResponse = await fetch(`${API_BASE}/workflows/runs?limit=20`);
+      const [historyResponse, pendingResponse] = await Promise.all([
+        fetch(`${API_BASE}/workflows/runs?limit=20`),
+        fetch(`${API_BASE}/workflows/reviews/pending?limit=20`)
+      ]);
       if (historyResponse.ok) {
         const historyData = await historyResponse.json() as { runs: RunSummary[] };
         setHistory(historyData.runs);
+      }
+      if (pendingResponse.ok) {
+        const pendingData = await pendingResponse.json() as { runs: RunSummary[] };
+        setPendingReviews(pendingData.runs);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start the research workflow.");
