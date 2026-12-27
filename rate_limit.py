@@ -91,6 +91,10 @@ class SlidingWindowRateLimiter:
         """Async adapter used by the API middleware."""
         return self.check(key, limit, window_seconds)
 
+    async def async_healthcheck(self) -> bool:
+        """In-memory limiter is ready whenever the process is running."""
+        return True
+
     async def close(self) -> None:
         """Match the Redis backend lifecycle; no resources need closing."""
 
@@ -159,6 +163,13 @@ class RedisSlidingWindowRateLimiter:
             "retry_after": int(result[2]),
             "reset_after": int(result[3]),
         }
+
+    async def async_healthcheck(self) -> bool:
+        """Check the shared Redis dependency without consuming a rate-limit token."""
+        try:
+            return bool(await self._client.ping())
+        except Exception:
+            return False
 
     async def close(self) -> None:
         await self._client.aclose()
