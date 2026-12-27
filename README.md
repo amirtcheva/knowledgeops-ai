@@ -43,6 +43,26 @@ Set `GROQ_API_KEY` in your shell before starting Compose to use hosted answer ge
 
 Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your frontend runs somewhere other than the local defaults.
 
+### OpenID Connect sign-in
+
+The API supports an optional OIDC authorization-code flow for browser users. Configure the provider's HTTPS discovery URL, client ID/secret, exact callback URL, a random session signing secret (at least 32 characters), and an explicit allowlist mapping each verified `issuer|subject` pair to a tenant, stable application subject, and role. The API validates the OIDC response through Authlib, maps only allowlisted identities, and stores only the mapped principal in an HttpOnly, signed session cookie; access and ID tokens are not stored in the application session.
+
+Required server-side settings:
+
+```bash
+KNOWLEDGEOPS_OIDC_DISCOVERY_URL=https://identity.example.com/.well-known/openid-configuration
+KNOWLEDGEOPS_OIDC_CLIENT_ID=...
+KNOWLEDGEOPS_OIDC_CLIENT_SECRET=...
+KNOWLEDGEOPS_OIDC_REDIRECT_URI=https://api.example.com/auth/callback
+KNOWLEDGEOPS_SESSION_SECRET=<random secret of at least 32 characters>
+KNOWLEDGEOPS_WEB_ORIGIN=https://app.example.com
+KNOWLEDGEOPS_OIDC_PRINCIPALS={"https://identity.example.com|provider-subject":{"tenant_id":"acme","subject":"alice","role":"admin"}}
+```
+
+Start sign-in at `GET /auth/login`; the provider must register the exact callback URI. `GET /auth/me` returns the mapped principal and authentication method. `GET /auth/logout` clears the local session; it does not claim provider-wide single logout. Configure `CORS_ORIGINS` to the exact frontend origin. In production the session cookie is Secure and HttpOnly. If the frontend and API are on different sites, configure HTTPS and `KNOWLEDGEOPS_SESSION_SAME_SITE=none`; keep the API CORS allowlist narrow.
+
+API keys remain available for service-to-service callers and backward compatibility. OIDC is an opt-in browser sign-in path, not an automatic identity-provider provisioning system: users must be explicitly mapped before they can access a tenant. Per-document ACLs and deployment-specific identity-provider configuration remain separate tasks.
+
 ### API authentication, roles, and tenant isolation
 
 The API accepts tenant-scoped principal keys through the server-side `KNOWLEDGEOPS_API_KEYS` environment variable. Each principal has a unique key, a stable `subject` identifier, and one role. Keys must be unique and at least 32 characters. Send the key in the `X-API-Key` header.
