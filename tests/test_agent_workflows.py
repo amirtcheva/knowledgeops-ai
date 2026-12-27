@@ -5,29 +5,72 @@ from fastapi.testclient import TestClient
 import api
 
 
-def test_research_workflow_passes_when_citation_matches_retrieved_source(monkeypatch):
-    evidence = [{"source": "security-policy.pdf", "text": "Use MFA.", "score": 0.91}]
-    monkeypatch.setattr(agent_workflows, "search_documents", lambda *args, **kwargs: evidence)
+def _planned(monkeypatch, queries=None):
+    monkeypatch.setattr(
+        agent_workflows,
+        "plan_research_queries",
+        lambda question: queries or [question],
+    )
+
+
+def test_research_workflow_plans_queries_retrieves_and_deduplicates_evidence(monkeypatch):
+    evidence_a = {"source": "security-policy.pdf", "text": "Use MFA.", "score": 0.91}
+    evidence_b = {"source": "security-policy.pdf", "text": "Rotate keys.", "score": 0.82}
+    calls = []
+
+    _planned(monkeypatch, ["MFA requirement", "credential rotation"])
+    def fake_search(query, *args, **kwargs):
+        calls.append(query)
+        return [evidence_a] if query == "MFA requirement" else [evidence_a, evidence_b]
+
+    monkeypatch.setattr(agent_workflows, "search_documents", fake_search)
     monkeypatch.setattr(
         agent_workflows,
         "generate_answer",
         lambda *args, **kwargs: "Employees must use MFA. [Source: security-policy.pdf]",
     )
 
-    result = run_research_workflow("What is required?", ["chunk"], ["security-policy.pdf"], object())
+    result = run_research_workflow(
+        "What are the credential controls?", ["chunk"], ["security-policy.pdf"], object()
+    )
 
+    assert calls == ["MFA requirement", "credential rotation"]
+    assert len(result["sources"]) == 2
+    assert result["plan"]["queries"] == calls
+    assert result["plan"]["used_fallback"] is False
+    assert result["metrics"]["search_queries"] == 2
     assert result["status"] == "completed"
-    assert result["quality"]["passed"] is True
-    assert result["quality"]["invalid_citations"] == []
     assert [stage["name"] for stage in result["stages"]] == [
-        "research", "synthesis", "quality_review"
+        "planning", "research", "synthesis", "quality_review"
     ]
-    assert result["metrics"]["token_usage"] is None
-    assert result["metrics"]["cost_usd"] is None
+
+
+def test_research_workflow_falls_back_to_original_question_when_planner_fails(monkeypatch):
+    monkeypatch.setattr(
+        agent_workflows,
+        "plan_research_queries",
+        lambda question: (_ for _ in ()).throw(RuntimeError("planner unavailable")),
+    )
+    calls = []
+    monkeypatch.setattr(
+        agent_workflows,
+        "search_documents",
+        lambda query, *args, **kwargs: calls.append(query) or [],
+    )
+
+    result = run_research_workflow(
+        "What is the retention policy?", ["chunk"], ["policy.pdf"], object()
+    )
+
+    assert calls == ["What is the retention policy?"]
+    assert result["plan"]["used_fallback"] is True
+    assert result["stages"][0]["status"] == "fallback"
+    assert result["status"] == "needs_review"
 
 
 def test_research_workflow_flags_citation_not_in_retrieved_sources(monkeypatch):
     evidence = [{"source": "security-policy.pdf", "text": "Use MFA.", "score": 0.91}]
+    _planned(monkeypatch)
     monkeypatch.setattr(agent_workflows, "search_documents", lambda *args, **kwargs: evidence)
     monkeypatch.setattr(
         agent_workflows,
@@ -35,7 +78,9 @@ def test_research_workflow_flags_citation_not_in_retrieved_sources(monkeypatch):
         lambda *args, **kwargs: "Employees must use MFA. [Source: invented.pdf]",
     )
 
-    result = run_research_workflow("What is required?", ["chunk"], ["security-policy.pdf"], object())
+    result = run_research_workflow(
+        "What is required?", ["chunk"], ["security-policy.pdf"], object()
+    )
 
     assert result["status"] == "needs_review"
     assert result["quality"]["passed"] is False
@@ -43,9 +88,12 @@ def test_research_workflow_flags_citation_not_in_retrieved_sources(monkeypatch):
 
 
 def test_research_workflow_requests_review_when_no_evidence_is_found(monkeypatch):
+    _planned(monkeypatch)
     monkeypatch.setattr(agent_workflows, "search_documents", lambda *args, **kwargs: [])
 
-    result = run_research_workflow("Unanswerable question", ["chunk"], ["policy.pdf"], object())
+    result = run_research_workflow(
+        "Unanswerable question", ["chunk"], ["policy.pdf"], object()
+    )
 
     assert result["status"] == "needs_review"
     assert result["sources"] == []
@@ -58,17 +106,20 @@ def test_research_workflow_endpoint_returns_execution_trace(monkeypatch):
     expected = {
         "run_id": "run-123",
         "status": "completed",
-        "stages": [{"name": "research", "status": "completed"}],
+        "stages": [{"name": "planning", "status": "completed"}],
     }
     monkeypatch.setattr(api, "run_research_workflow", lambda *args, **kwargs: expected)
     saved = {}
     monkeypatch.setattr(
-        api, "save_workflow_run",
+        api,
+        "save_workflow_run",
         lambda run, question: saved.update({"run": run, "question": question}),
     )
 
     with TestClient(api.app) as client:
-        response = client.post("/workflows/research", json={"question": "What is the policy?"})
+        response = client.post(
+            "/workflows/research", json={"question": "What is the policy?"}
+        )
 
     assert response.status_code == 200
     assert response.json() == expected
@@ -80,6 +131,8 @@ def test_research_workflow_endpoint_requires_documents(monkeypatch):
     monkeypatch.setattr(api, "load_documents", lambda: ([], [], None))
 
     with TestClient(api.app) as client:
-        response = client.post("/workflows/research", json={"question": "What is the policy?"})
+        response = client.post(
+            "/workflows/research", json={"question": "What is the policy?"}
+        )
 
     assert response.status_code == 409
