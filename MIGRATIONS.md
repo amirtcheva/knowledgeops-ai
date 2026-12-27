@@ -36,7 +36,7 @@ The dry run initializes the destination schema if needed, checks that all destin
 - The table copy is performed in one PostgreSQL transaction. A failed copy rolls back the copied rows.
 - Existing source SQLite files remain unchanged. Keep them and the independent backup until application-level verification is complete.
 - Older SQLite schemas are supported for the additive `plan_json` and `reviewer_id` columns; PostgreSQL defaults populate these as `{}` and `legacy` when they were absent in the source.
-- The migration copies stored embeddings as-is; it does not re-embed documents or change retrieval behavior.
+- The migration copies stored embeddings as-is; it does not re-embed documents. PostgreSQL backfills the native `vector(384)` column and creates an HNSW cosine index. Embeddings must match the current 384-dimensional model; if your source contains vectors of another dimension, re-embed with the configured model before migrating.
 - Migrate each tenant separately. Do not reuse a tenant ID for another tenant's source file.
 - After migration, point the API at PostgreSQL and verify document counts, representative searches, workflow/evaluation history, and review/audit records before resuming writes.
 
