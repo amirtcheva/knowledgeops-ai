@@ -35,9 +35,17 @@ def initialize_database():
                 stages_json TEXT NOT NULL,
                 quality_json TEXT NOT NULL,
                 metrics_json TEXT NOT NULL,
+                plan_json TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        workflow_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(workflow_runs)")
+        }
+        if "plan_json" not in workflow_columns:
+            connection.execute(
+                "ALTER TABLE workflow_runs ADD COLUMN plan_json TEXT NOT NULL DEFAULT '{}'"
+            )
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_workflow_runs_created_at
             ON workflow_runs(created_at DESC)
@@ -137,8 +145,8 @@ def save_workflow_run(run, question):
             """
             INSERT INTO workflow_runs (
                 run_id, workflow, question, status, started_at, completed_at,
-                answer, sources_json, stages_json, quality_json, metrics_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                answer, sources_json, stages_json, quality_json, metrics_json, plan_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(run_id) DO UPDATE SET
                 workflow = excluded.workflow,
                 question = excluded.question,
@@ -149,7 +157,8 @@ def save_workflow_run(run, question):
                 sources_json = excluded.sources_json,
                 stages_json = excluded.stages_json,
                 quality_json = excluded.quality_json,
-                metrics_json = excluded.metrics_json
+                metrics_json = excluded.metrics_json,
+                plan_json = excluded.plan_json
             """,
             (
                 run["run_id"],
@@ -163,6 +172,7 @@ def save_workflow_run(run, question):
                 json.dumps(run.get("stages", [])),
                 json.dumps(run.get("quality", {})),
                 json.dumps(run.get("metrics", {})),
+                json.dumps(run.get("plan", {})),
             )
         )
 
@@ -180,6 +190,7 @@ def _workflow_run_from_row(row):
         "stages": json.loads(row["stages_json"]),
         "quality": json.loads(row["quality_json"]),
         "metrics": json.loads(row["metrics_json"]),
+        "plan": json.loads(row["plan_json"]),
     }
 
 
