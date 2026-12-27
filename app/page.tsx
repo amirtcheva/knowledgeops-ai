@@ -14,6 +14,7 @@ type AskResponse = { answer: string; sources: SearchResult[] };
 type ChatTurn = { question: string; answer: string; sources: SearchResult[] };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+const CONVERSATION_STORAGE_KEY = "knowledgeops-ai-conversation";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, init);
@@ -43,6 +44,7 @@ export default function Home() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [question, setQuestion] = useState("");
   const [conversation, setConversation] = useState<ChatTurn[]>([]);
+  const [conversationHydrated, setConversationHydrated] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<"overview" | "search">("overview");
@@ -66,6 +68,37 @@ export default function Home() {
   }, []);
 
   useEffect(() => { void refreshDocuments(); }, [refreshDocuments]);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(CONVERSATION_STORAGE_KEY);
+      if (saved) {
+        const parsed: unknown = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setConversation(parsed.filter((turn): turn is ChatTurn =>
+            turn && typeof turn.question === "string" &&
+            typeof turn.answer === "string" && Array.isArray(turn.sources)
+          ).slice(-30));
+        }
+      }
+    } catch {
+      window.localStorage.removeItem(CONVERSATION_STORAGE_KEY);
+    } finally {
+      setConversationHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!conversationHydrated) return;
+    try {
+      window.localStorage.setItem(
+        CONVERSATION_STORAGE_KEY,
+        JSON.stringify(conversation.slice(-30))
+      );
+    } catch {
+      setNotice("Conversation history could not be saved in this browser.");
+    }
+  }, [conversation, conversationHydrated]);
 
   const totalDocuments = documents.length;
   const recentDocuments = useMemo(() => documents.slice(0, 5), [documents]);
@@ -199,7 +232,7 @@ export default function Home() {
 
           <section className="mt-6 grid gap-5 xl:grid-cols-[1.25fr_.75fr]">
             <div className="rounded-2xl border border-line bg-white p-5 shadow-soft sm:p-6">
-              <div className="mb-5 flex items-center justify-between"><div><div className="text-sm font-bold tracking-tight">Ask your knowledge base</div><div className="mt-1 text-[11px] text-muted">Get a grounded answer with supporting sources.</div></div><span className="rounded-lg bg-mint p-2 text-forest"><Sparkles size={17} /></span></div>
+              <div className="mb-5 flex items-center justify-between"><div><div className="text-sm font-bold tracking-tight">Ask your knowledge base</div><div className="mt-1 text-[11px] text-muted">Get a grounded answer with supporting sources.</div></div><div className="flex items-center gap-2">{conversation.length > 0 && <button type="button" onClick={() => setConversation([])} className="rounded-lg border border-line px-2.5 py-2 text-[10px] font-semibold text-muted hover:bg-canvas">New chat</button>}<span className="rounded-lg bg-mint p-2 text-forest"><Sparkles size={17} /></span></div></div>
               <form onSubmit={askQuestion}>
                 <textarea value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask something about your uploaded documents..." rows={3} className="w-full resize-none rounded-xl border border-line bg-[#fbfcfa] p-4 text-[13px] leading-6 outline-none transition placeholder:text-[#a1aaa3] focus:border-[#8bb49b] focus:ring-4 focus:ring-mint" />
                 <div className="mt-3 flex items-center justify-between"><span className="text-[10px] text-muted">Answers use your indexed documents as context.</span><button disabled={busy || !question.trim() || !apiOnline} className="inline-flex items-center gap-2 rounded-lg bg-forest px-3.5 py-2 text-[11px] font-semibold text-white hover:bg-[#174f3a] disabled:cursor-not-allowed disabled:opacity-40">{busy ? <LoaderCircle size={14} className="animate-spin" /> : <Send size={13} />} Ask question</button></div>
