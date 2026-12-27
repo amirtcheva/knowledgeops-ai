@@ -59,7 +59,7 @@ def test_get_workflow_run_returns_none_for_unknown_id(tmp_path, monkeypatch):
 def test_workflow_history_endpoint_returns_paginated_runs(monkeypatch):
     expected = [{"run_id": "run-123", "question": "What is the policy?"}]
     monkeypatch.setattr(api, "initialize_database", lambda: None)
-    monkeypatch.setattr(api, "list_workflow_runs", lambda limit, offset: expected)
+    monkeypatch.setattr(api, "list_workflow_runs", lambda limit, offset, **kwargs: expected)
 
     from fastapi.testclient import TestClient
     with TestClient(api.app) as client:
@@ -82,7 +82,7 @@ def test_workflow_history_endpoint_validates_pagination(monkeypatch):
 def test_workflow_detail_endpoint_returns_saved_run(monkeypatch):
     expected = {**sample_run(), "question": "What does the policy require?"}
     monkeypatch.setattr(api, "initialize_database", lambda: None)
-    monkeypatch.setattr(api, "get_workflow_run", lambda run_id: expected if run_id == "run-123" else None)
+    monkeypatch.setattr(api, "get_workflow_run", lambda run_id, **kwargs: expected if run_id == "run-123" else None)
 
     from fastapi.testclient import TestClient
     with TestClient(api.app) as client:
@@ -94,7 +94,7 @@ def test_workflow_detail_endpoint_returns_saved_run(monkeypatch):
 
 def test_workflow_detail_endpoint_returns_404_for_unknown_run(monkeypatch):
     monkeypatch.setattr(api, "initialize_database", lambda: None)
-    monkeypatch.setattr(api, "get_workflow_run", lambda run_id: None)
+    monkeypatch.setattr(api, "get_workflow_run", lambda run_id, **kwargs: None)
 
     from fastapi.testclient import TestClient
     with TestClient(api.app) as client:
