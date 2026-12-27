@@ -90,12 +90,20 @@ export default function Home() {
           setActiveConversationId(migrated.id);
         } else if (parsed && typeof parsed === "object" && "conversations" in parsed && Array.isArray(parsed.conversations)) {
           const savedState = parsed as { conversations: unknown[]; activeConversationId?: unknown };
-          const restored = savedState.conversations.filter((item): item is ChatConversation =>
-            item && typeof item.id === "string" && typeof item.title === "string" &&
-            Array.isArray(item.turns) && typeof item.updatedAt === "string"
-          ).map((item) => ({ ...item, turns: item.turns.filter((turn: ChatTurn) =>
-            turn && typeof turn.question === "string" && typeof turn.answer === "string" && Array.isArray(turn.sources)
-          ).slice(-30) })).slice(0, 30);
+          const restored = savedState.conversations.filter((value): value is ChatConversation => {
+            if (!value || typeof value !== "object") return false;
+            const item = value as Record<string, unknown>;
+            return typeof item.id === "string" && typeof item.title === "string" &&
+              Array.isArray(item.turns) && typeof item.updatedAt === "string";
+          }).map((item) => ({
+            ...item,
+            turns: (item.turns as unknown[]).filter((value): value is ChatTurn => {
+              if (!value || typeof value !== "object") return false;
+              const turn = value as Record<string, unknown>;
+              return typeof turn.question === "string" && typeof turn.answer === "string" &&
+                Array.isArray(turn.sources);
+            }).slice(-30)
+          })).slice(0, 30);
           if (restored.length) {
             setConversations(restored);
             setActiveConversationId(
