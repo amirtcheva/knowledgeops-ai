@@ -181,11 +181,11 @@ By default, counters use bounded, thread-safe process memory. That mode protects
 
 ```bash
 export KNOWLEDGEOPS_RATE_LIMIT_BACKEND=redis
-export KNOWLEDGEOPS_REDIS_URL=redis://localhost:6379/0
+export KNOWLEDGEOPS_REDIS_URL=redis://redis:6379/0
 docker compose up --build
 ```
 
-The Redis implementation uses an atomic Lua script and sorted-set sliding windows, so concurrent API workers share the same tenant/principal budgets. The API fails closed with HTTP 503 if Redis is unavailable rather than silently bypassing rate limits. Redis stores only hashed bucket keys and request timestamps; it does not persist rate-limit counters across Redis restarts. The Compose stack includes a Redis service and waits for it to become healthy. Use a managed Redis service with authentication, TLS, network restrictions, and suitable availability settings outside local development.
+For an API process run directly on the host instead of in Compose, use `redis://localhost:6379/0` for the URL. The Redis implementation uses an atomic Lua script and sorted-set sliding windows, so concurrent API workers share the same tenant/principal budgets. The API fails closed with HTTP 503 if Redis is unavailable rather than silently bypassing rate limits. Redis stores only hashed bucket keys and request timestamps; it does not persist rate-limit counters across Redis restarts. The Compose stack includes a Redis service and waits for it to become healthy. Use a managed Redis service with authentication, TLS, network restrictions, and suitable availability settings outside local development.
 
 ## Security status
 
