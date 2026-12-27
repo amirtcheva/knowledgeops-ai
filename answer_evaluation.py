@@ -101,7 +101,7 @@ def evaluate_answers(
             answerable_passes.append(1.0 if passed else 0.0)
             abstained = False
         else:
-            abstained = answer.strip() == ABSTENTION_ANSWER
+            abstained = not evidence and answer.strip() == ABSTENTION_ANSWER
             passed = abstained
             unanswerable_passes.append(1.0 if passed else 0.0)
 
