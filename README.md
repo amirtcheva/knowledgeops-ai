@@ -5,7 +5,7 @@ An AI-powered knowledge operations platform evolving from a document RAG assista
 ## Current architecture
 
 - **Knowledge engine:** Python document extraction, chunking, embeddings, semantic retrieval, and grounded answer generation.
-- **Persistence:** isolated SQLite database files per tenant (initial development storage).
+- **Persistence:** tenant-isolated SQLite database files by default, with an optional PostgreSQL backend that creates a separate schema per tenant.
 - **API:** FastAPI endpoints for health, document ingestion, document listing/deletion, semantic search, and Q&A.
 - **Legacy UI:** Streamlit remains available for local development only; it exits when `KNOWLEDGEOPS_ENVIRONMENT` is not `development`.
 
@@ -71,7 +71,13 @@ export KNOWLEDGEOPS_API_KEYS='{
 
 The review endpoint records the configured principal subject as `reviewer_id`; it no longer accepts reviewer identity from the request body. Existing review databases are migrated with `reviewer_id = "legacy"` for decisions made before this change. The older `{"tenant":"secret"}` configuration format remains supported as a single `admin` service principal, but explicit principal lists are recommended.
 
-All documents, workflow runs, evaluation reports, and review decisions are stored in a separate SQLite database file for the authenticated tenant. The existing `knowledge_base.db` remains the `default` tenant's database; other tenant databases use a tenant-specific filename. A tenant cannot access another tenant's records by changing a document name or run ID. The public `/health` endpoint and API schema documentation are exempt from API-key authentication; data and workflow endpoints require a valid key whenever keys are configured.
+All documents, workflow runs, evaluation reports, and review decisions are stored in a separate SQLite database file for the authenticated tenant. The existing `knowledge_base.db` remains the `default` tenant's database; other tenant databases use a tenant-specific filename. A tenant cannot access another tenant's records by changing a document name or run ID.
+
+### Optional PostgreSQL storage backend
+
+Set `KNOWLEDGEOPS_DATABASE_URL` on the API server to a PostgreSQL connection URL (for example, `postgresql://knowledgeops:password@db-host:5432/knowledgeops`). Leave it unset to keep using SQLite. When PostgreSQL is selected, the API creates a separate `knowledgeops_<tenant-id>` schema for each validated tenant ID and runs the same storage initialization and backward-compatible column checks inside that schema. The API database role needs permission to connect to the database and create schemas/tables/indexes.
+
+The PostgreSQL integration tests run against PostgreSQL 16 in CI. They verify document/workflow persistence and that one tenant schema cannot read another tenant's records. PostgreSQL is an optional backend at this stage; **existing SQLite files are not automatically copied or migrated** when changing the connection URL. Keep a backup and continue using the SQLite URL/path until a deliberate data migration has been performed. The public `/health` endpoint and API schema documentation are exempt from API-key authentication; data and workflow endpoints require a valid key whenever keys are configured.
 
 For local development, `KNOWLEDGEOPS_ENVIRONMENT` defaults to `development`. If no API keys are configured, requests use the `default` tenant with a local `admin` principal and the server logs a warning. This bypass is for localhost development only. Any other environment requires configured keys and fails closed if they are missing.
 
