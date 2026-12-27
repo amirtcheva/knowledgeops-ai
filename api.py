@@ -618,8 +618,8 @@ def list_documents(http_request: Request) -> dict[str, Any]:
 
 @app.post("/documents")
 async def upload_documents(
+    http_request: Request,
     files: list[UploadFile] = File(...),
-    http_request: Request = None,
 ) -> dict[str, Any]:
     if len(files) > MAX_FILES_PER_REQUEST:
         raise HTTPException(
@@ -975,10 +975,13 @@ def workflow_runs(
 
 
 @app.get("/workflows/runs/{run_id}")
-def workflow_run_detail(run_id: str) -> dict[str, Any]:
-    """Return the complete execution trace for a previously saved run."""
+def workflow_run_detail(run_id: str, http_request: Request) -> dict[str, Any]:
+    """Return the complete execution trace only to its owner or a tenant admin."""
     try:
-        run = get_workflow_run(run_id)
+        principal = http_request.state.principal
+        run = get_workflow_run(
+            run_id, subject=principal["subject"], role=principal["role"]
+        )
     except Exception as exc:
         logger.exception("Workflow run lookup failed")
         raise HTTPException(status_code=503, detail="Workflow run is unavailable.") from exc
