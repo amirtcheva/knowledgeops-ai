@@ -102,9 +102,17 @@ def initialize_database():
                 decision TEXT NOT NULL CHECK(decision IN ('approved', 'rejected')),
                 note TEXT NOT NULL DEFAULT '',
                 reviewed_at TEXT NOT NULL,
+                reviewer_id TEXT NOT NULL DEFAULT 'legacy',
                 FOREIGN KEY(run_id) REFERENCES workflow_runs(run_id)
             )
         """)
+        review_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(workflow_reviews)")
+        }
+        if "reviewer_id" not in review_columns:
+            connection.execute(
+                "ALTER TABLE workflow_reviews ADD COLUMN reviewer_id TEXT NOT NULL DEFAULT 'legacy'"
+            )
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_workflow_reviews_reviewed_at
             ON workflow_reviews(reviewed_at DESC)
@@ -394,13 +402,13 @@ def get_workflow_review(run_id):
     initialize_database()
     with _connect() as connection:
         row = connection.execute(
-            "SELECT run_id, decision, note, reviewed_at FROM workflow_reviews WHERE run_id = ?",
+            "SELECT run_id, decision, note, reviewed_at, reviewer_id FROM workflow_reviews WHERE run_id = ?",
             (run_id,)
         ).fetchone()
     return dict(row) if row else None
 
 
-def save_workflow_review(run_id, decision, note="", reviewed_at=None):
+def save_workflow_review(run_id, decision, note="", reviewed_at=None, reviewer_id="legacy"):
     """Record one final human decision for a run awaiting quality review."""
     initialize_database()
     with _connect() as connection:
@@ -414,10 +422,16 @@ def save_workflow_review(run_id, decision, note="", reviewed_at=None):
         try:
             connection.execute(
                 """
-                INSERT INTO workflow_reviews (run_id, decision, note, reviewed_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO workflow_reviews (run_id, decision, note, reviewed_at, reviewer_id)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (run_id, decision, note, reviewed_at or datetime.now(timezone.utc).isoformat())
+                (
+                    run_id,
+                    decision,
+                    note,
+                    reviewed_at or datetime.now(timezone.utc).isoformat(),
+                    reviewer_id,
+                )
             )
         except sqlite3.IntegrityError as exc:
             raise ValueError("This workflow run already has a review decision.") from exc
