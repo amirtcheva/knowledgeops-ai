@@ -21,12 +21,14 @@ def _timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _stage(name: str, agent: str, status: str, started: float, details: str) -> dict[str, Any]:
+def _stage(name: str, agent: str, status: str, started: float, started_at: str, details: str) -> dict[str, Any]:
+    completed_at = _timestamp()
     return {
         "name": name,
         "agent": agent,
         "status": status,
-        "started_at": _timestamp(),
+        "started_at": started_at,
+        "completed_at": completed_at,
         "duration_ms": round((time.perf_counter() - started) * 1000, 2),
         "details": details,
     }
@@ -46,6 +48,7 @@ def run_research_workflow(
     started_at = _timestamp()
     stages: list[dict[str, Any]] = []
 
+    stage_started_at = _timestamp()
     stage_started = time.perf_counter()
     evidence = search_documents(
         question, documents, embeddings, sources=sources, top_k=top_k
@@ -56,12 +59,14 @@ def run_research_workflow(
             "Research agent",
             "completed",
             stage_started,
+            stage_started_at,
             f"Retrieved {len(evidence)} relevant passage(s).",
         )
     )
 
     answer = "I cannot find sufficient evidence in the uploaded documents."
     if evidence:
+        stage_started_at = _timestamp()
         stage_started = time.perf_counter()
         answer = generate_answer(question, evidence, conversation_history or [])
         stages.append(
@@ -70,6 +75,7 @@ def run_research_workflow(
                 "Research agent",
                 "completed",
                 stage_started,
+                stage_started_at,
                 "Generated an answer using retrieved document passages.",
             )
         )
@@ -80,6 +86,7 @@ def run_research_workflow(
     missing_citations = bool(evidence) and not citations
     quality_passed = bool(evidence) and not invalid_citations and not missing_citations
 
+    stage_started_at = _timestamp()
     stage_started = time.perf_counter()
     if not evidence:
         quality_status = "needs_review"
@@ -99,6 +106,7 @@ def run_research_workflow(
             "Citation quality reviewer",
             quality_status,
             stage_started,
+            stage_started_at,
             quality_details,
         )
     )
