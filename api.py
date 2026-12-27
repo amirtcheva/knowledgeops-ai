@@ -263,6 +263,16 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": "knowledgeops-ai-api"}
 
 
+@app.get("/auth/me")
+def current_principal(request: Request) -> dict[str, str]:
+    """Return the authenticated tenant and principal identity for the current API key."""
+    return {
+        "tenant_id": request.state.tenant_id,
+        "subject": request.state.principal["subject"],
+        "role": request.state.principal["role"],
+    }
+
+
 @app.get("/documents")
 def list_documents() -> dict[str, Any]:
     _, sources, _ = load_documents()
