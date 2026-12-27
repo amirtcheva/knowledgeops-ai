@@ -117,6 +117,27 @@ def initialize_database():
             CREATE INDEX IF NOT EXISTS idx_workflow_reviews_reviewed_at
             ON workflow_reviews(reviewed_at DESC)
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS audit_events (
+                event_id TEXT PRIMARY KEY,
+                request_id TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                role TEXT NOT NULL,
+                method TEXT NOT NULL,
+                path TEXT NOT NULL,
+                status_code INTEGER NOT NULL,
+                duration_ms REAL NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_audit_events_created_at
+            ON audit_events(created_at DESC)
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_audit_events_subject
+            ON audit_events(subject, created_at DESC)
+        """)
 
 
 def save_documents(documents, sources, embeddings):
@@ -436,3 +457,49 @@ def save_workflow_review(run_id, decision, note="", reviewed_at=None, reviewer_i
         except sqlite3.IntegrityError as exc:
             raise ValueError("This workflow run already has a review decision.") from exc
     return get_workflow_review(run_id)
+
+
+
+def save_audit_event(event):
+    """Persist request metadata without storing request bodies, secrets, or document content."""
+    initialize_database()
+    with _connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO audit_events (
+                event_id, request_id, subject, role, method, path,
+                status_code, duration_ms, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event["event_id"],
+                event["request_id"],
+                event["subject"],
+                event["role"],
+                event["method"],
+                event["path"],
+                event["status_code"],
+                event["duration_ms"],
+                event["created_at"],
+            ),
+        )
+
+
+def list_audit_events(limit=50, offset=0, subject=None):
+    """Return tenant-local request audit events, newest first."""
+    initialize_database()
+    query = """
+        SELECT event_id, request_id, subject, role, method, path,
+               status_code, duration_ms, created_at
+        FROM audit_events
+    """
+    parameters = []
+    if subject:
+        query += " WHERE subject = ?"
+        parameters.append(subject)
+    query += " ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?"
+    parameters.extend([limit, offset])
+
+    with _connect() as connection:
+        rows = connection.execute(query, parameters).fetchall()
+    return [dict(row) for row in rows]

@@ -12,6 +12,7 @@ import json
 import uuid
 import re
 import secrets
+import time
 from datetime import datetime, timezone
 from collections import Counter
 from typing import Any, Literal
@@ -49,7 +50,7 @@ ROLE_PERMISSIONS = {
     "viewer": {"read"},
     "operator": {"read", "operate"},
     "reviewer": {"read", "review"},
-    "admin": {"read", "operate", "review"},
+    "admin": {"read", "operate", "review", "audit"},
 }
 
 
@@ -117,6 +118,8 @@ def required_permission(request: Request) -> str:
     """Resolve the minimum permission required by an API operation."""
     path = request.url.path
     method = request.method.upper()
+    if path == "/audit/events":
+        return "audit"
     if path == "/workflows/reviews/pending":
         return "review"
     if method == "POST" and re.fullmatch(r"/workflows/runs/[^/]+/review", path):
@@ -152,28 +155,52 @@ origins = [
     ).split(",")
     if origin.strip()
 ]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+
+
+def record_request_audit(
+    request_id: str,
+    principal: dict[str, str],
+    method: str,
+    path: str,
+    status_code: int,
+    started_at: float,
+) -> None:
+    """Persist request metadata only; never include credentials, bodies, or document text."""
+    try:
+        storage.save_audit_event({
+            "event_id": uuid.uuid4().hex,
+            "request_id": request_id,
+            "subject": principal["subject"],
+            "role": principal["role"],
+            "method": method,
+            "path": path,
+            "status_code": status_code,
+            "duration_ms": round((time.perf_counter() - started_at) * 1000, 2),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+    except Exception:
+        logger.exception("Could not persist request audit event %s", request_id)
 
 
 @app.middleware("http")
 async def authenticate_tenant(request: Request, call_next):
-    """Authenticate tenant API keys and isolate each request's storage context."""
+    """Authenticate tenant keys, enforce roles, and audit authenticated API requests."""
     if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
         return await call_next(request)
+
+    request_id = uuid.uuid4().hex
+    started_at = time.perf_counter()
+    request_headers = {"X-Request-ID": request_id}
 
     try:
         keys = validate_auth_configuration()
     except RuntimeError:
-        logger.exception("API authentication is misconfigured")
+        logger.exception("API authentication is misconfigured request_id=%s", request_id)
         return JSONResponse(
             status_code=503,
             content={"detail": "API authentication is not configured correctly."},
+            headers=request_headers,
         )
 
     tenant_id = "default"
@@ -192,29 +219,59 @@ async def authenticate_tenant(request: Request, call_next):
             None,
         )
         if matched is None:
+            logger.warning(
+                "API authentication failed request_id=%s method=%s path=%s",
+                request_id, request.method, request.url.path,
+            )
             return JSONResponse(
                 status_code=401,
                 content={"detail": "A valid X-API-Key header is required."},
-                headers={"WWW-Authenticate": "ApiKey"},
+                headers={**request_headers, "WWW-Authenticate": "ApiKey"},
             )
         tenant_id, entry = matched
         principal = {"subject": entry["subject"], "role": entry["role"]}
-
-    permission = required_permission(request)
-    if permission not in ROLE_PERMISSIONS[principal["role"]]:
-        return JSONResponse(
-            status_code=403,
-            content={"detail": "Your API principal does not have permission for this operation."},
-        )
 
     request.state.tenant_id = tenant_id
     request.state.principal = principal
     token = storage.set_current_tenant(tenant_id)
     try:
-        return await call_next(request)
+        permission = required_permission(request)
+        if permission not in ROLE_PERMISSIONS[principal["role"]]:
+            response = JSONResponse(
+                status_code=403,
+                content={"detail": "Your API principal does not have permission for this operation."},
+                headers=request_headers,
+            )
+            record_request_audit(
+                request_id, principal, request.method, request.url.path, 403, started_at
+            )
+            return response
+
+        try:
+            response = await call_next(request)
+        except Exception:
+            record_request_audit(
+                request_id, principal, request.method, request.url.path, 500, started_at
+            )
+            raise
+
+        record_request_audit(
+            request_id, principal, request.method, request.url.path,
+            response.status_code, started_at,
+        )
+        response.headers["X-Request-ID"] = request_id
+        return response
     finally:
         storage.reset_current_tenant(token)
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
+)
 
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=4000)
@@ -271,6 +328,21 @@ def current_principal(request: Request) -> dict[str, str]:
         "subject": request.state.principal["subject"],
         "role": request.state.principal["role"],
     }
+
+
+@app.get("/audit/events")
+def audit_events(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    subject: str | None = Query(default=None, min_length=1, max_length=128),
+) -> dict[str, Any]:
+    """List tenant-local API request audit events; admin access is required."""
+    try:
+        events = storage.list_audit_events(limit=limit, offset=offset, subject=subject)
+        return {"events": events, "limit": limit, "offset": offset, "subject": subject}
+    except Exception as exc:
+        logger.exception("Audit event lookup failed")
+        raise HTTPException(status_code=503, detail="Audit history is unavailable.") from exc
 
 
 @app.get("/documents")
