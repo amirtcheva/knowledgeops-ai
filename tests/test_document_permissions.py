@@ -42,6 +42,11 @@ def test_document_grants_filter_retrieval_and_support_revoke(tmp_path, monkeypat
             headers={"X-API-Key": "c" * 40},
             json={"subject": "bob", "permission": "read"},
         )
+        unknown_subject_share = client.post(
+            "/documents/private.txt/permissions",
+            headers={"X-API-Key": "a" * 40},
+            json={"subject": "unconfigured-user", "permission": "read"},
+        )
         owner_share = client.post(
             "/documents/private.txt/permissions",
             headers={"X-API-Key": "a" * 40},
@@ -67,6 +72,7 @@ def test_document_grants_filter_retrieval_and_support_revoke(tmp_path, monkeypat
     assert bob_before.json()["documents"] == []
     assert alice_before.json()["documents"] == [{"filename": "private.txt", "chunk_count": 1}]
     assert stranger_share.status_code == 403
+    assert unknown_subject_share.status_code == 422
     assert owner_share.status_code == 200
     assert {item["subject"] for item in owner_share.json()["permissions"]} == {"alice", "bob"}
     assert bob_after.json()["documents"] == [{"filename": "private.txt", "chunk_count": 1}]
