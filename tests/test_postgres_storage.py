@@ -65,6 +65,17 @@ def test_postgres_storage_persists_records_and_isolates_tenant_schemas(monkeypat
             tenant_a,
             lambda: storage.search_similar_documents(np.ones(384), top_k=1, threshold=0.99),
         )[0]["source"] == "policy.txt"
+        import vector_store
+        monkeypatch.setattr(
+            vector_store, "create_embeddings", lambda texts: np.ones((1, 384))
+        )
+        documents, sources, embeddings = in_tenant(tenant_a, storage.load_documents)
+        assert in_tenant(
+            tenant_a,
+            lambda: vector_store.search_documents(
+                "matching query", documents, embeddings, sources, top_k=1, threshold=0.99
+            ),
+        )[0]["source"] == "policy.txt"
         assert in_tenant(
             tenant_a, lambda: storage.get_workflow_run("workflow-a")
         )["question"] == "Tenant A question"
