@@ -144,3 +144,38 @@ def test_upload_rejects_too_many_files(monkeypatch):
         response = test_client.post("/documents", files=files)
 
     assert response.status_code == 413
+
+
+def test_streaming_ask_emits_tokens_and_sources(monkeypatch):
+    evidence = [{"source": "policy.txt", "text": "Use MFA.", "score": 0.95}]
+    monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["policy.txt"], object()))
+    monkeypatch.setattr(api, "search_documents", lambda *args, **kwargs: evidence)
+    monkeypatch.setattr(
+        api, "generate_answer_stream",
+        lambda *args, **kwargs: iter(["Use ", "MFA. [Source: policy.txt]"]),
+    )
+
+    with client(monkeypatch) as test_client:
+        response = test_client.post(
+            "/ask/stream",
+            json={"question": "What is required?"},
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert '"event": "token"' in response.text
+    assert '"token": "Use "' in response.text
+    assert '"event": "done"' in response.text
+    assert '"source": "policy.txt"' in response.text
+
+
+def test_streaming_ask_requires_documents(monkeypatch):
+    monkeypatch.setattr(api, "load_documents", lambda: ([], [], None))
+
+    with client(monkeypatch) as test_client:
+        response = test_client.post(
+            "/ask/stream",
+            json={"question": "What does the policy say?"},
+        )
+
+    assert response.status_code == 409
