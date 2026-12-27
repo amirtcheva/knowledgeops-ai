@@ -30,12 +30,14 @@ def test_api_key_authentication_and_document_tenant_isolation(tmp_path, monkeypa
     with TestClient(api.app) as client:
         health = client.get("/health")
         missing_key = client.get("/documents")
+        missing_identity = client.get("/auth/me")
         invalid_key = client.get("/documents", headers={"X-API-Key": "wrong"})
         tenant_a = client.get("/documents", headers={"X-API-Key": "a" * 40})
         tenant_b = client.get("/documents", headers={"X-API-Key": "b" * 40})
 
     assert health.status_code == 200
     assert missing_key.status_code == 401
+    assert missing_identity.status_code == 401
     assert invalid_key.status_code == 401
     assert tenant_a.status_code == 200
     assert tenant_a.json()["documents"] == [{"filename": "private.txt", "chunk_count": 1}]
@@ -130,6 +132,10 @@ def test_principal_roles_restrict_operations_and_attribute_review_decisions(tmp_
             headers={"X-API-Key": "v" * 40},
             files=[("files", ("new.txt", b"new content", "text/plain"))],
         )
+        viewer_pending = client.get(
+            "/workflows/reviews/pending",
+            headers={"X-API-Key": "v" * 40},
+        )
         viewer_review = client.post(
             "/workflows/runs/reviewable-run/review",
             headers={"X-API-Key": "v" * 40},
@@ -161,6 +167,7 @@ def test_principal_roles_restrict_operations_and_attribute_review_decisions(tmp_
     }
     assert viewer_read.status_code == 200
     assert viewer_upload.status_code == 403
+    assert viewer_pending.status_code == 403
     assert viewer_review.status_code == 403
     assert operator_research.status_code == 409
     assert operator_review.status_code == 403
