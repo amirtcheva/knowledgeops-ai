@@ -9,6 +9,8 @@ import io
 import os
 import logging
 import json
+import uuid
+from datetime import datetime, timezone
 from collections import Counter
 from typing import Any, Literal
 
@@ -25,6 +27,7 @@ from rag import generate_answer, generate_answer_stream
 from storage import (
     delete_document, get_workflow_run, initialize_database,
     list_workflow_runs, load_documents, save_documents, save_workflow_run,
+    get_evaluation_run, list_evaluation_runs, save_evaluation_run,
 )
 from vector_store import create_embeddings, search_documents
 
@@ -265,7 +268,8 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
 
 @app.post("/evaluations/run")
 def run_evaluation(request: EvaluationRequest) -> dict[str, Any]:
-    """Run a curated retrieval or answer-quality evaluation against indexed documents."""
+    """Run and persist a curated retrieval or answer-quality evaluation."""
+    started_at = datetime.now(timezone.utc).isoformat()
     documents, sources, embeddings = load_documents()
     if not documents:
         raise HTTPException(status_code=409, detail="Upload documents before running an evaluation.")
@@ -279,12 +283,57 @@ def run_evaluation(request: EvaluationRequest) -> dict[str, Any]:
             report = evaluate_answers(
                 request.cases, documents, sources, embeddings, top_k=request.top_k
             )
-        return {"evaluation_type": request.evaluation_type, **report}
+        completed_at = datetime.now(timezone.utc).isoformat()
+        run_id = str(uuid.uuid4())
+        save_evaluation_run({
+            "run_id": run_id,
+            "evaluation_type": request.evaluation_type,
+            "status": "completed",
+            "started_at": started_at,
+            "completed_at": completed_at,
+            "dataset_size": report["dataset_size"],
+            "top_k": request.top_k,
+            "report": report,
+        })
+        return {
+            "run_id": run_id,
+            "started_at": started_at,
+            "completed_at": completed_at,
+            "evaluation_type": request.evaluation_type,
+            **report,
+        }
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Evaluation run failed")
         raise HTTPException(status_code=503, detail="Evaluation could not be completed.") from exc
+
+
+@app.get("/evaluations/runs")
+def evaluation_runs(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    """List recent evaluation summaries, newest first."""
+    try:
+        runs = list_evaluation_runs(limit=limit, offset=offset)
+        return {"runs": runs, "limit": limit, "offset": offset}
+    except Exception as exc:
+        logger.exception("Evaluation history lookup failed")
+        raise HTTPException(status_code=503, detail="Evaluation history is unavailable.") from exc
+
+
+@app.get("/evaluations/runs/{run_id}")
+def evaluation_run_detail(run_id: str) -> dict[str, Any]:
+    """Return the complete saved evaluation report."""
+    try:
+        run = get_evaluation_run(run_id)
+    except Exception as exc:
+        logger.exception("Evaluation run lookup failed")
+        raise HTTPException(status_code=503, detail="Evaluation run is unavailable.") from exc
+    if run is None:
+        raise HTTPException(status_code=404, detail="Evaluation run not found.")
+    return run
 
 
 @app.post("/workflows/research")

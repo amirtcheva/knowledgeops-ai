@@ -37,7 +37,9 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 | POST | `/search` | Semantic search |
 | POST | `/ask` | Retrieve evidence and generate a grounded answer |
 | POST | `/workflows/research` | Run retrieval, grounded synthesis, citation review, and persist the execution trace |
-| POST | `/evaluations/run` | Run a curated retrieval or answer-quality evaluation against indexed documents |
+| POST | `/evaluations/run` | Run and persist a curated retrieval or answer-quality evaluation |
+| GET | `/evaluations/runs` | List recent saved evaluation runs (supports `limit` and `offset`) |
+| GET | `/evaluations/runs/{run_id}` | Retrieve a complete saved evaluation report |
 | GET | `/workflows/runs` | List recent workflow runs (supports `limit` and `offset`) |
 | GET | `/workflows/runs/{run_id}` | Retrieve a complete saved workflow execution |
 
@@ -78,7 +80,7 @@ This harness invokes the configured answer-generation provider for answerable ca
 
 ## Evaluation dashboard
 
-Open `/agents/evaluations` from Agent Operations to run either evaluation type in the browser. Paste or edit a JSON dataset, choose top-k, run the suite, and inspect aggregate metrics and per-case failures. The dashboard calls `POST /evaluations/run`. Evaluation reports are currently session-only and are not persisted or available as historical trends.
+Open `/agents/evaluations` from Agent Operations to run either evaluation type in the browser. Paste or edit a JSON dataset, choose top-k, run the suite, and inspect aggregate metrics and per-case failures. Completed reports are saved to the local SQLite database. The dashboard lists recent runs and can reopen each full report. Evaluation history is local to this single-instance development setup; it is not multi-user storage or a production retention system. Compare like-for-like runs only: retrieval and answer-quality metrics have different meanings, and answer-quality checks remain deterministic phrase-matching proxies.
 
 ## Security status
 
