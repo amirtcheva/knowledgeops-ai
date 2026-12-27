@@ -7,7 +7,13 @@ import {
   MoreHorizontal, Search, Send, ShieldCheck, Sparkles, UploadCloud, X
 } from "lucide-react";
 
-type DocumentItem = { filename: string; chunk_count: number };
+type DocumentItem = { filename: string; chunk_count: number; can_manage: boolean };
+type DocumentPermissionItem = {
+  subject: string;
+  permission: "owner" | "read" | "write";
+  granted_by: string;
+  created_at: string;
+};
 type SearchResult = { source?: string; text?: string; score?: number };
 type ApiDocumentResponse = { documents: DocumentItem[]; total_documents: number; total_chunks: number };
 type ChatTurn = { question: string; answer: string; sources: SearchResult[] };
@@ -56,6 +62,11 @@ export default function Home() {
   const [conversationHydrated, setConversationHydrated] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [accessDocument, setAccessDocument] = useState<string | null>(null);
+  const [accessPermissions, setAccessPermissions] = useState<DocumentPermissionItem[]>([]);
+  const [accessSubject, setAccessSubject] = useState("");
+  const [accessLevel, setAccessLevel] = useState<"read" | "write">("read");
+  const [accessLoading, setAccessLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<"overview" | "search">("overview");
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -331,6 +342,64 @@ export default function Home() {
     } finally { setBusy(false); }
   }
 
+  async function openDocumentAccess(filename: string) {
+    setAccessDocument(filename);
+    setAccessLoading(true);
+    setError("");
+    try {
+      const result = await request<{ permissions: DocumentPermissionItem[] }>(
+        `/documents/${encodeURIComponent(filename)}/permissions`
+      );
+      setAccessPermissions(result.permissions || []);
+    } catch (err) {
+      setAccessDocument(null);
+      setError(err instanceof Error ? err.message : "Could not load document permissions.");
+    } finally {
+      setAccessLoading(false);
+    }
+  }
+
+  async function grantDocumentAccess() {
+    if (!accessDocument || !accessSubject.trim()) return;
+    setAccessLoading(true); setError(""); setNotice("");
+    try {
+      const result = await request<{ permissions: DocumentPermissionItem[] }>(
+        `/documents/${encodeURIComponent(accessDocument)}/permissions`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ subject: accessSubject.trim(), permission: accessLevel })
+        }
+      );
+      setAccessPermissions(result.permissions || []);
+      setAccessSubject("");
+      setNotice(`Access updated for ${accessDocument}.`);
+      await refreshDocuments();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not grant document access.");
+    } finally {
+      setAccessLoading(false);
+    }
+  }
+
+  async function revokeDocumentAccess(subject: string) {
+    if (!accessDocument) return;
+    setAccessLoading(true); setError(""); setNotice("");
+    try {
+      const result = await request<{ permissions: DocumentPermissionItem[] }>(
+        `/documents/${encodeURIComponent(accessDocument)}/permissions/${encodeURIComponent(subject)}`,
+        { method: "DELETE" }
+      );
+      setAccessPermissions(result.permissions || []);
+      setNotice(`Removed access for ${subject}.`);
+      await refreshDocuments();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not revoke document access.");
+    } finally {
+      setAccessLoading(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-canvas">
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-[248px] flex-col border-r border-line bg-white px-5 py-6 lg:flex">
@@ -421,7 +490,7 @@ export default function Home() {
 
           <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-white shadow-soft">
             <div className="flex flex-col justify-between gap-3 border-b border-line px-5 py-4 sm:flex-row sm:items-center sm:px-6"><div><div className="text-sm font-bold tracking-tight">Your documents</div><div className="mt-1 text-[11px] text-muted">The source material powering your knowledge base.</div></div><button onClick={() => fileInput.current?.click()} className="inline-flex items-center gap-2 self-start rounded-lg border border-line px-3 py-2 text-[11px] font-semibold text-[#4f5d53] hover:bg-canvas"><UploadCloud size={14} /> Upload files</button></div>
-            {loading ? <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted"><LoaderCircle size={16} className="animate-spin" /> Loading documents...</div> : recentDocuments.length === 0 ? <div className="px-5 py-12 text-center"><div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-xl bg-mint text-forest"><BookOpen size={19} /></div><div className="text-sm font-semibold">Your knowledge base is ready for its first document</div><p className="mt-1 text-xs text-muted">Upload a PDF or TXT file to start searching your knowledge.</p><button onClick={() => fileInput.current?.click()} className="mt-4 rounded-lg bg-forest px-4 py-2 text-xs font-semibold text-white">Add your first document</button></div> : <div className="divide-y divide-line">{recentDocuments.map((doc) => <div key={doc.filename} className="flex items-center gap-3 px-5 py-3.5 sm:px-6"><div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#f0f4ef] text-forest"><FileText size={16} /></div><div className="min-w-0 flex-1"><div className="truncate text-xs font-semibold text-ink">{doc.filename}</div><div className="mt-1 text-[10px] text-muted">{doc.chunk_count} indexed chunks</div></div><span className="hidden rounded-full bg-mint px-2.5 py-1 text-[10px] font-semibold text-forest sm:inline-flex">Indexed</span><button onClick={() => deleteDocument(doc.filename)} disabled={busy} aria-label={`Delete ${doc.filename}`} className="rounded-lg p-2 text-muted hover:bg-red-50 hover:text-red-600 disabled:opacity-40"><X size={15} /></button></div>)}</div>}
+            {loading ? <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted"><LoaderCircle size={16} className="animate-spin" /> Loading documents...</div> : recentDocuments.length === 0 ? <div className="px-5 py-12 text-center"><div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-xl bg-mint text-forest"><BookOpen size={19} /></div><div className="text-sm font-semibold">Your knowledge base is ready for its first document</div><p className="mt-1 text-xs text-muted">Upload a PDF or TXT file to start searching your knowledge.</p><button onClick={() => fileInput.current?.click()} className="mt-4 rounded-lg bg-forest px-4 py-2 text-xs font-semibold text-white">Add your first document</button></div> : <div className="divide-y divide-line">{recentDocuments.map((doc) => <div key={doc.filename} className="flex items-center gap-3 px-5 py-3.5 sm:px-6"><div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#f0f4ef] text-forest"><FileText size={16} /></div><div className="min-w-0 flex-1"><div className="truncate text-xs font-semibold text-ink">{doc.filename}</div><div className="mt-1 text-[10px] text-muted">{doc.chunk_count} indexed chunks</div></div><span className="hidden rounded-full bg-mint px-2.5 py-1 text-[10px] font-semibold text-forest sm:inline-flex">Indexed</span>{doc.can_manage && <button onClick={() => void openDocumentAccess(doc.filename)} disabled={busy} className="rounded-lg border border-line px-2.5 py-2 text-[10px] font-semibold text-[#526157] hover:bg-canvas disabled:opacity-40"><ShieldCheck size={13} className="mr-1 inline" />Access</button>}<button onClick={() => deleteDocument(doc.filename)} disabled={busy || !doc.can_manage} aria-label={`Delete ${doc.filename}`} className="rounded-lg p-2 text-muted hover:bg-red-50 hover:text-red-600 disabled:opacity-40"><X size={15} /></button></div>)}</div>}
             {documents.length > 5 && <div className="border-t border-line px-6 py-3 text-center text-[11px] text-muted">Showing 5 of {documents.length} documents</div>}
           </section>
 
@@ -430,6 +499,36 @@ export default function Home() {
           <footer className="flex flex-col justify-between gap-2 py-8 text-[10px] text-[#98a29a] sm:flex-row"><span>KnowledgeOps AI · Early access workspace</span><span className="flex items-center gap-1.5"><Command size={11} /> Built for explainable, grounded AI</span></footer>
         </div>
       </main>
+      {accessDocument && <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="document-access-title">
+        <div className="w-full max-w-lg rounded-2xl border border-line bg-white p-5 shadow-2xl sm:p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div><div className="flex items-center gap-2 text-sm font-bold" id="document-access-title"><ShieldCheck size={17} className="text-forest" /> Manage document access</div><p className="mt-1 break-all text-xs text-muted">{accessDocument}</p></div>
+            <button onClick={() => setAccessDocument(null)} className="rounded-lg p-2 text-muted hover:bg-canvas" aria-label="Close access dialog"><X size={16} /></button>
+          </div>
+          <div className="mt-5 rounded-xl bg-[#f7faf7] p-4">
+            <div className="text-xs font-semibold text-ink">Share with a tenant principal</div>
+            <p className="mt-1 text-[10px] leading-5 text-muted">Enter the exact subject configured for that person in the API's tenant identity mapping.</p>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <input value={accessSubject} onChange={(event) => setAccessSubject(event.target.value)} placeholder="Principal subject" className="min-w-0 flex-1 rounded-lg border border-line bg-white px-3 py-2 text-xs outline-none focus:border-forest" />
+              <select value={accessLevel} onChange={(event) => setAccessLevel(event.target.value as "read" | "write")} className="rounded-lg border border-line bg-white px-3 py-2 text-xs">
+                <option value="read">Can read</option>
+                <option value="write">Can edit and share</option>
+              </select>
+              <button onClick={() => void grantDocumentAccess()} disabled={accessLoading || !accessSubject.trim()} className="rounded-lg bg-forest px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Share</button>
+            </div>
+          </div>
+          <div className="mt-5">
+            <div className="mb-2 text-xs font-semibold text-ink">Current access</div>
+            {accessLoading && accessPermissions.length === 0 ? <div className="py-5 text-center text-xs text-muted">Loading permissions...</div> : accessPermissions.length === 0 ? <div className="rounded-lg border border-dashed border-line px-3 py-5 text-center text-xs text-muted">No explicit grants. This document may be a legacy tenant-shared item.</div> : <div className="divide-y divide-line rounded-xl border border-line">
+              {accessPermissions.map((item) => <div key={item.subject} className="flex items-center gap-3 px-3 py-3">
+                <div className="min-w-0 flex-1"><div className="truncate text-xs font-semibold text-ink">{item.subject}</div><div className="mt-0.5 text-[10px] capitalize text-muted">{item.permission} · granted by {item.granted_by}</div></div>
+                {item.permission === "owner" ? <span className="rounded-full bg-mint px-2 py-1 text-[9px] font-bold text-forest">Owner</span> : <button onClick={() => void revokeDocumentAccess(item.subject)} disabled={accessLoading} className="rounded-lg px-2.5 py-1.5 text-[10px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40">Revoke</button>}
+              </div>)}
+            </div>}
+          </div>
+          <div className="mt-5 flex justify-end"><button onClick={() => setAccessDocument(null)} className="rounded-lg border border-line px-4 py-2 text-xs font-semibold text-[#526157] hover:bg-canvas">Done</button></div>
+        </div>
+      </div>}
       {busy && <div className="fixed bottom-5 right-5 z-30 flex items-center gap-2 rounded-full border border-line bg-white px-4 py-2.5 text-xs font-semibold text-ink shadow-soft"><LoaderCircle size={14} className="animate-spin text-forest" /> Working...</div>}
     </div>
   );
