@@ -14,7 +14,7 @@ from typing import Any
 from rag import generate_answer
 from vector_store import search_documents
 
-CITATION_PATTERN = re.compile(r"\\[Source:\\s*([^\\]]+)\\]")
+CITATION_PATTERN = re.compile(r"\[Source:\s*([^\]]+)\]")
 
 
 def _timestamp() -> str:
