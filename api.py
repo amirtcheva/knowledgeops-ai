@@ -48,7 +48,7 @@ MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 MAX_TOTAL_UPLOAD_SIZE = 25 * 1024 * 1024
 MAX_FILES_PER_REQUEST = 10
 TENANT_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")
-PUBLIC_PATHS = {"/health", "/docs", "/openapi.json", "/redoc", "/auth/login", "/auth/callback", "/auth/logout"}
+PUBLIC_PATHS = {"/health", "/docs", "/openapi.json", "/redoc", "/auth/login", "/auth/callback"}
 
 
 ALLOWED_ROLES = {"admin", "operator", "reviewer", "viewer"}
@@ -380,6 +380,21 @@ async def authenticate_tenant(request: Request, call_next):
     request.state.auth_method = auth_method
     token = storage.set_current_tenant(tenant_id)
     try:
+        if auth_method == "oidc" and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+            origin = request.headers.get("origin")
+            if origin not in origins:
+                logger.warning(
+                    "OIDC request rejected by origin check request_id=%s method=%s path=%s",
+                    request_id, request.method, request.url.path,
+                )
+                record_request_audit(
+                    request_id, principal, request.method, request.url.path, 403, started_at
+                )
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "The request origin is not allowed for this session."},
+                    headers=request_headers,
+                )
         permission = required_permission(request)
         if permission not in ROLE_PERMISSIONS[principal["role"]]:
             response = JSONResponse(
@@ -587,12 +602,11 @@ async def oidc_callback(request: Request):
         raise HTTPException(status_code=401, detail="SSO sign-in could not be completed.") from exc
 
 
-@app.get("/auth/logout")
+@app.post("/auth/logout")
 async def oidc_logout(request: Request):
-    """Clear the local application session; provider-wide single logout is not implied."""
+    """Clear the local application session after the authenticated origin check."""
     request.session.clear()
-    frontend_origin = os.getenv("KNOWLEDGEOPS_WEB_ORIGIN", "http://localhost:3000").rstrip("/")
-    return RedirectResponse(frontend_origin, status_code=303)
+    return {"message": "Signed out."}
 
 
 @app.get("/auth/me")
