@@ -1,0 +1,21 @@
+[
+  {
+    "id": "replace-with-stable-case-id",
+    "question": "What does the security policy require when a device is lost?",
+    "relevant_sources": ["security-policy.pdf"],
+    "required_facts": [
+      "Report lost devices immediately",
+      "Notify the security team"
+    ],
+    "forbidden_facts": [
+      "automatic termination"
+    ]
+  },
+  {
+    "id": "unanswerable-example",
+    "question": "What is the company's policy for lunar travel?",
+    "relevant_sources": [],
+    "required_facts": [],
+    "forbidden_facts": []
+  }
+]
