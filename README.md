@@ -75,7 +75,7 @@ All documents, workflow runs, evaluation reports, and review decisions are store
 
 ### Optional PostgreSQL storage backend
 
-Set `KNOWLEDGEOPS_DATABASE_URL` on the API server to a PostgreSQL connection URL (for example, `postgresql://knowledgeops:password@db-host:5432/knowledgeops`). Leave it unset to keep using SQLite. When PostgreSQL is selected, the API creates a separate `knowledgeops_<tenant-id>` schema for each validated tenant ID and runs the same storage initialization and backward-compatible column checks inside that schema. The API database role needs permission to connect to the database and create schemas/tables/indexes.
+Set `KNOWLEDGEOPS_DATABASE_URL` on the API server to a PostgreSQL connection URL (for example, `postgresql://knowledgeops:password@db-host:5432/knowledgeops`). Leave it unset to keep using SQLite. When PostgreSQL is selected, the API creates a separate, deterministically named PostgreSQL schema for each validated tenant ID and runs the same storage initialization and backward-compatible column checks inside that schema. The API database role needs permission to connect to the database and create schemas/tables/indexes.
 
 The PostgreSQL integration tests run against PostgreSQL 16 in CI. They verify document/workflow persistence and that one tenant schema cannot read another tenant's records. PostgreSQL is an optional backend at this stage; **existing SQLite files are not automatically copied or migrated** when changing the connection URL. Keep a backup and continue using the SQLite URL/path until a deliberate data migration has been performed. The public `/health` endpoint and API schema documentation are exempt from API-key authentication; data and workflow endpoints require a valid key whenever keys are configured.
 
