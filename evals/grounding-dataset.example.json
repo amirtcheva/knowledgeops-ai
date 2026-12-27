@@ -1,0 +1,38 @@
+[
+  {
+    "id": "supported-example",
+    "question": "What authentication control is required?",
+    "answer": "Employees must use multi-factor authentication.",
+    "evidence": [
+      {
+        "source": "security-policy.pdf",
+        "text": "All employees must use multi-factor authentication when accessing company systems."
+      }
+    ],
+    "expected_verdict": "supported"
+  },
+  {
+    "id": "unsupported-example",
+    "question": "What happens after a lost device is reported?",
+    "answer": "The employee is automatically terminated.",
+    "evidence": [
+      {
+        "source": "device-policy.pdf",
+        "text": "Employees must report lost devices to the security team immediately."
+      }
+    ],
+    "expected_verdict": "unsupported"
+  },
+  {
+    "id": "uncertain-example",
+    "question": "How long are records retained?",
+    "answer": "Records are retained for seven years.",
+    "evidence": [
+      {
+        "source": "records-policy.pdf",
+        "text": "Records must be retained for the required statutory period."
+      }
+    ],
+    "expected_verdict": "uncertain"
+  }
+]
