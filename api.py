@@ -311,6 +311,8 @@ def run_evaluation(request: EvaluationRequest) -> dict[str, Any]:
             "evaluation_type": request.evaluation_type,
             **report,
         }
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
