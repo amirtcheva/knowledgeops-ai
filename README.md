@@ -26,7 +26,7 @@ For hosted model responses, set `GROQ_API_KEY` in your local environment. Otherw
 
 ## Run the full stack with Docker Compose
 
-Docker Compose starts the FastAPI service and Next.js workspace together, waits for the API health check before starting the web service, and keeps SQLite data and the FastEmbed model cache in named volumes.
+Docker Compose starts the FastAPI service, Next.js workspace, and a lightweight Redis service. The API waits for Redis health, and the web service waits for the API health check. SQLite data and the FastEmbed model cache live in named volumes.
 
 Requirements: Docker Engine and the Docker Compose plugin.
 
@@ -177,7 +177,15 @@ export KNOWLEDGEOPS_RATE_LIMIT_WINDOW_SECONDS=60
 
 A rejected request returns HTTP 429 with `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` headers. Rate-limited requests include the request ID and are recorded in the tenant-local audit trail. Public health/schema endpoints, CORS preflight, and unauthenticated requests are not charged against a principal's budget.
 
-**Deployment limitation:** counters are held in bounded, thread-safe process memory. They protect a single API process but are not shared across workers or instances and reset when the process restarts. A multi-worker or horizontally scaled deployment must replace this store with a shared atomic backend such as Redis before treating the quotas as global abuse protection.
+By default, counters use bounded, thread-safe process memory. That mode protects one API process only; counters are not shared across workers or instances and reset when the process restarts. For shared quotas, configure the Redis backend on the API server:
+
+```bash
+export KNOWLEDGEOPS_RATE_LIMIT_BACKEND=redis
+export KNOWLEDGEOPS_REDIS_URL=redis://redis:6379/0
+docker compose up --build
+```
+
+For an API process run directly on the host instead of in Compose, use `redis://localhost:6379/0` for the URL. The Redis implementation uses an atomic Lua script and sorted-set sliding windows, so concurrent API workers share the same tenant/principal budgets. The API fails closed with HTTP 503 if Redis is unavailable rather than silently bypassing rate limits. Redis stores only hashed bucket keys and request timestamps; it does not persist rate-limit counters across Redis restarts. The Compose stack includes a Redis service and waits for it to become healthy. Use a managed Redis service with authentication, TLS, network restrictions, and suitable availability settings outside local development.
 
 ## Security status
 

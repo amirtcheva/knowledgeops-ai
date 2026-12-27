@@ -36,10 +36,10 @@ from storage import (
     get_workflow_review, list_pending_workflow_reviews, save_workflow_review,
 )
 from vector_store import create_embeddings, search_documents
-from rate_limit import SlidingWindowRateLimiter, rate_limit_settings
+from rate_limit import create_rate_limiter, rate_limit_settings
 
 logger = logging.getLogger(__name__)
-rate_limiter = SlidingWindowRateLimiter(max_buckets=10000)
+rate_limiter = create_rate_limiter()
 MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 MAX_TOTAL_UPLOAD_SIZE = 25 * 1024 * 1024
 MAX_FILES_PER_REQUEST = 10
@@ -260,11 +260,24 @@ async def authenticate_tenant(request: Request, call_next):
         )
         bucket = "expensive" if is_expensive else "general"
         limit = settings["expensive_limit"] if bucket == "expensive" else settings["general_limit"]
-        decision = rate_limiter.check(
-            f"{tenant_id}:{principal['subject']}:{bucket}",
-            limit=limit,
-            window_seconds=settings["window_seconds"],
-        )
+        try:
+            decision = await rate_limiter.async_check(
+                f"{tenant_id}:{principal['subject']}:{bucket}",
+                limit=limit,
+                window_seconds=settings["window_seconds"],
+            )
+        except Exception:
+            logger.exception(
+                "Shared rate limiter unavailable request_id=%s", request_id
+            )
+            record_request_audit(
+                request_id, principal, request.method, request.url.path, 503, started_at
+            )
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Rate limiting service is temporarily unavailable."},
+                headers={**request_headers, "Retry-After": "1"},
+            )
         rate_headers = {
             "X-RateLimit-Limit": str(limit),
             "X-RateLimit-Remaining": str(decision["remaining"]),
@@ -354,6 +367,12 @@ def startup() -> None:
             "API authentication is disabled in development; bind the API to localhost only."
         )
     initialize_database()
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    """Close shared infrastructure clients cleanly."""
+    await rate_limiter.close()
 
 
 @app.get("/health")
