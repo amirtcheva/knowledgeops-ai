@@ -349,10 +349,10 @@ export default function Home() {
             <button onClick={() => deleteConversation(item.id)} disabled={busy} aria-label={`Delete ${item.title}`} className="hidden px-2 text-[10px] text-muted hover:text-red-600 group-hover:block">×</button>
           </div>)}
         </div>
-        <div className="mb-3 mt-7 px-3 text-[10px] font-bold uppercase tracking-[.16em] text-[#a0aaa3]">Coming next</div>
-        <div className="space-y-1 text-[13px] font-medium text-[#9aa49d]">
-          <div className="flex items-center gap-3 rounded-xl px-3 py-2.5"><Activity size={17} /> Agent operations <span className="ml-auto rounded-md bg-canvas px-1.5 py-0.5 text-[9px]">SOON</span></div>
-          <div className="flex items-center gap-3 rounded-xl px-3 py-2.5"><ShieldCheck size={17} /> Governance <span className="ml-auto rounded-md bg-canvas px-1.5 py-0.5 text-[9px]">SOON</span></div>
+        <div className="mb-3 mt-7 px-3 text-[10px] font-bold uppercase tracking-[.16em] text-[#a0aaa3]">Operations</div>
+        <div className="space-y-1 text-[13px] font-medium text-[#69756e]">
+          <a href="/agents" className="flex items-center gap-3 rounded-xl px-3 py-2.5 font-semibold hover:bg-canvas"><Activity size={17} /> Agent operations <ArrowUpRight size={14} className="ml-auto text-muted" /></a>
+          <div className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-[#9aa49d]"><ShieldCheck size={17} /> Governance <span className="ml-auto rounded-md bg-canvas px-1.5 py-0.5 text-[9px]">SOON</span></div>
         </div>
         <div className="mt-auto rounded-2xl bg-[#f5f8f5] p-4">
           <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-ink"><Sparkles size={14} className="text-forest" /> Built for trusted answers</div>
