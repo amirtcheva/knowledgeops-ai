@@ -41,6 +41,7 @@ from storage import (
 )
 from vector_store import create_embeddings, search_documents
 from rate_limit import create_rate_limiter, rate_limit_settings
+from observability import annotate_request_span, configure_tracing, shutdown_tracing
 
 logger = logging.getLogger(__name__)
 rate_limiter = create_rate_limiter()
@@ -48,7 +49,7 @@ MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 MAX_TOTAL_UPLOAD_SIZE = 25 * 1024 * 1024
 MAX_FILES_PER_REQUEST = 10
 TENANT_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")
-PUBLIC_PATHS = {"/health", "/docs", "/openapi.json", "/redoc", "/auth/login", "/auth/callback"}
+PUBLIC_PATHS = {"/health", "/ready", "/docs", "/openapi.json", "/redoc", "/auth/login", "/auth/callback"}
 
 
 ALLOWED_ROLES = {"admin", "operator", "reviewer", "viewer"}
@@ -378,6 +379,7 @@ async def authenticate_tenant(request: Request, call_next):
     request.state.tenant_id = tenant_id
     request.state.principal = principal
     request.state.auth_method = auth_method
+    annotate_request_span(request_id, tenant_id, principal["role"])
     token = storage.set_current_tenant(tenant_id)
     try:
         if auth_method == "oidc" and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
@@ -546,13 +548,40 @@ def startup() -> None:
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    """Close shared infrastructure clients cleanly."""
+    """Flush telemetry and close shared infrastructure clients cleanly."""
     await rate_limiter.close()
+    shutdown_tracing()
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
+    """Liveness probe: the API process can answer HTTP requests."""
     return {"status": "ok", "service": "knowledgeops-ai-api"}
+
+
+@app.get("/ready")
+async def readiness():
+    """Readiness probe: verify the active tenant database and rate limiter."""
+    checks: dict[str, str] = {}
+    try:
+        storage.check_database_connection()
+        checks["database"] = "ok"
+    except Exception:
+        logger.exception("Database readiness check failed")
+        checks["database"] = "unavailable"
+
+    try:
+        limiter_ready = await rate_limiter.async_healthcheck()
+        checks["rate_limiter"] = "ok" if limiter_ready else "unavailable"
+    except Exception:
+        logger.exception("Rate-limiter readiness check failed")
+        checks["rate_limiter"] = "unavailable"
+
+    ready = all(value == "ok" for value in checks.values())
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={"status": "ready" if ready else "not_ready", "checks": checks},
+    )
 
 
 @app.get("/auth/login")
@@ -1077,3 +1106,7 @@ def decide_workflow_review(
         logger.exception("Workflow review decision could not be saved")
         raise HTTPException(status_code=503, detail="Review decision could not be saved.") from exc
     return {"run_id": run_id, "review": review}
+
+
+# Instrument the completed FastAPI application only when an OTLP endpoint is configured.
+configure_tracing(app)
