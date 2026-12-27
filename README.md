@@ -142,16 +142,30 @@ Every authenticated API request receives an `X-Request-ID` response header and w
 
 Audit records deliberately exclude request bodies, document contents, API keys, and other headers. Public health/schema requests and CORS preflight requests are not recorded. Requests with invalid API keys cannot be attributed to a tenant and are written to server logs instead. Audit records are stored in the tenant's local SQLite file; they are useful for development traceability but are not tamper-proof, centralized, or a substitute for production SIEM/audit infrastructure.
 
+## API rate limiting and abuse protection
+
+Authenticated requests are rate-limited independently by tenant and configured principal. The default general API budget is 120 requests per 60 seconds; document uploads, answer generation, research workflows, and evaluation runs use a tighter default budget of 10 requests per 60 seconds. Configure these values on the API server with:
+
+```bash
+export KNOWLEDGEOPS_RATE_LIMIT_PER_MINUTE=120
+export KNOWLEDGEOPS_EXPENSIVE_RATE_LIMIT_PER_MINUTE=10
+export KNOWLEDGEOPS_RATE_LIMIT_WINDOW_SECONDS=60
+```
+
+A rejected request returns HTTP 429 with `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` headers. Rate-limited requests include the request ID and are recorded in the tenant-local audit trail. Public health/schema endpoints, CORS preflight, and unauthenticated requests are not charged against a principal's budget.
+
+**Deployment limitation:** counters are held in bounded, thread-safe process memory. They protect a single API process but are not shared across workers or instances and reset when the process restarts. A multi-worker or horizontally scaled deployment must replace this store with a shared atomic backend such as Redis before treating the quotas as global abuse protection.
+
 ## Security status
 
 The API now supports tenant-scoped API-key authentication, configured principal subjects and roles, separate local SQLite files per tenant, reviewer attribution on workflow decisions, and tenant-local request audit events with response request IDs. Production-mode startup fails if API keys are missing; the unauthenticated default-tenant mode is limited to local development. API keys are compared without storing them in the database, and request tenant context is isolated across concurrent requests.
 
-This is a security foundation, not a production security certification. The legacy Streamlit UI is disabled outside development because it accesses the default tenant's storage directly. Static API keys do not provide interactive sign-in, expiring sessions, or strong proof that the configured subject is the human using the key. Per-document permissions, identity-provider integration, secure key rotation, rate limiting, tamper-resistant centralized audit logging, and production-grade shared database controls remain outstanding. The frontend's `NEXT_PUBLIC_API_KEY` is browser-visible and must only be used for local development. Do not expose the current deployment publicly until a server-side identity/session layer or trusted gateway and the remaining production controls are in place. Do not commit API keys or local database files.
+This is a security foundation, not a production security certification. The legacy Streamlit UI is disabled outside development because it accesses the default tenant's storage directly. Static API keys do not provide interactive sign-in, expiring sessions, or strong proof that the configured subject is the human using the key. Per-document permissions, identity-provider integration, secure key rotation, distributed rate limiting, tamper-resistant centralized audit logging, and production-grade shared database controls remain outstanding. The frontend's `NEXT_PUBLIC_API_KEY` is browser-visible and must only be used for local development. Do not expose the current deployment publicly until a server-side identity/session layer or trusted gateway and the remaining production controls are in place. Do not commit API keys or local database files.
 ## Roadmap
 
 1. Extract and expose the existing knowledge engine through a stable API.
 2. Build the React + TypeScript application.
 3. Expand the research workflow with richer agent orchestration, human approvals, and durable run history.
 4. Add measurable retrieval and answer-quality evaluation, then surface evaluation trends in Agent Operations.
-5. Move persistence to PostgreSQL/pgvector and integrate OIDC/SSO, per-document authorization, secure credential rotation, and production-grade audit controls.
+5. Move persistence to PostgreSQL/pgvector and integrate OIDC/SSO, per-document authorization, secure credential rotation, distributed rate limiting, and production-grade audit controls.
 6. Add production tracing and deployment automation.
