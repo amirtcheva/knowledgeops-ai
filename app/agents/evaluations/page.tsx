@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import AuthControls from "../../components/auth-controls";
 import {
   Activity, ArrowLeft, BarChart3, CheckCircle2, CircleAlert,
   FileText, LoaderCircle, Play, RotateCcw, ShieldCheck
@@ -14,7 +15,7 @@ const API_KEY = process.env.NEXT_PUBLIC_API_KEY || "";
 function apiFetch(input: string, init?: RequestInit) {
   const headers = new Headers(init?.headers);
   if (API_KEY) headers.set("X-API-Key", API_KEY);
-  return fetch(input, { ...init, headers });
+  return fetch(input, { ...init, headers, credentials: "include" });
 }
 
 const retrievalExample = [
@@ -242,7 +243,7 @@ export default function EvaluationDashboardPage() {
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#205b43] text-white"><BarChart3 size={19} /></span>
             <div><div className="text-sm font-bold">KnowledgeOps <span className="text-[#205b43]">AI</span></div><div className="text-[10px] font-semibold uppercase tracking-[.14em] text-[#87938a]">Evaluation lab</div></div>
           </div>
-          <Link href="/agents" className="inline-flex items-center gap-2 rounded-lg border border-[#e3e9e3] px-3 py-2 text-xs font-semibold text-[#526157] hover:bg-[#f7faf7]"><ArrowLeft size={14} /> Agent operations</Link>
+          <div className="flex items-center gap-2"><AuthControls /><Link href="/agents" className="inline-flex items-center gap-2 rounded-lg border border-[#e3e9e3] px-3 py-2 text-xs font-semibold text-[#526157] hover:bg-[#f7faf7]"><ArrowLeft size={14} /> Agent operations</Link></div>
         </div>
       </header>
 
