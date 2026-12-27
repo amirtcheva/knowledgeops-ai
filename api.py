@@ -19,6 +19,8 @@ from pydantic import BaseModel, Field
 
 from document_processor import chunk_text, extract_text
 from agent_workflows import run_research_workflow
+from evaluation import evaluate_retrieval
+from answer_evaluation import evaluate_answers
 from rag import generate_answer, generate_answer_stream
 from storage import (
     delete_document, get_workflow_run, initialize_database,
@@ -73,6 +75,12 @@ class AskRequest(BaseModel):
 
 class ResearchWorkflowRequest(AskRequest):
     top_k: int = Field(default=4, ge=1, le=10)
+
+
+class EvaluationRequest(BaseModel):
+    evaluation_type: Literal["retrieval", "answer"]
+    cases: list[dict[str, Any]] = Field(min_length=1, max_length=100)
+    top_k: int = Field(default=5, ge=1, le=10)
 
 
 @app.on_event("startup")
@@ -253,6 +261,30 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/evaluations/run")
+def run_evaluation(request: EvaluationRequest) -> dict[str, Any]:
+    """Run a curated retrieval or answer-quality evaluation against indexed documents."""
+    documents, sources, embeddings = load_documents()
+    if not documents:
+        raise HTTPException(status_code=409, detail="Upload documents before running an evaluation.")
+
+    try:
+        if request.evaluation_type == "retrieval":
+            report = evaluate_retrieval(
+                request.cases, documents, sources, embeddings, top_k=request.top_k
+            )
+        else:
+            report = evaluate_answers(
+                request.cases, documents, sources, embeddings, top_k=request.top_k
+            )
+        return {"evaluation_type": request.evaluation_type, **report}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Evaluation run failed")
+        raise HTTPException(status_code=503, detail="Evaluation could not be completed.") from exc
 
 
 @app.post("/workflows/research")
