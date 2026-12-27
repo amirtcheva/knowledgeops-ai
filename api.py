@@ -70,7 +70,7 @@ def configured_api_keys() -> dict[str, str]:
 def validate_auth_configuration() -> dict[str, str]:
     keys = configured_api_keys()
     environment = os.getenv("KNOWLEDGEOPS_ENVIRONMENT", "development").lower()
-    if not keys and environment not in {"development", "test"}:
+    if not keys and environment != "development":
         raise RuntimeError(
             "Configure KNOWLEDGEOPS_API_KEYS before running outside development."
         )
