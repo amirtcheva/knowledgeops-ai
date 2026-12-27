@@ -14,6 +14,7 @@ def sample_run(run_id="run-123"):
         "stages": [{"name": "research", "status": "completed", "duration_ms": 2}],
         "quality": {"passed": True, "citations_found": ["policy.pdf"]},
         "metrics": {"retrieved_chunks": 1, "elapsed_ms": 10},
+        "plan": {"queries": ["MFA policy"], "used_fallback": False},
     }
 
 
@@ -100,3 +101,36 @@ def test_workflow_detail_endpoint_returns_404_for_unknown_run(monkeypatch):
         response = client.get("/workflows/runs/missing")
 
     assert response.status_code == 404
+
+
+
+def test_workflow_history_migrates_existing_database_for_research_plans(tmp_path, monkeypatch):
+    import sqlite3
+
+    database_path = tmp_path / "legacy.db"
+    monkeypatch.setattr(storage, "DB_PATH", str(database_path))
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("""
+            CREATE TABLE workflow_runs (
+                run_id TEXT PRIMARY KEY,
+                workflow TEXT NOT NULL,
+                question TEXT NOT NULL,
+                status TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                completed_at TEXT NOT NULL,
+                answer TEXT NOT NULL,
+                sources_json TEXT NOT NULL,
+                stages_json TEXT NOT NULL,
+                quality_json TEXT NOT NULL,
+                metrics_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+    storage.initialize_database()
+    storage.save_workflow_run(sample_run(), "What does the policy require?")
+
+    assert storage.get_workflow_run("run-123")["plan"] == {
+        "queries": ["MFA policy"],
+        "used_fallback": False,
+    }

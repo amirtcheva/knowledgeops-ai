@@ -38,6 +38,7 @@ type ResearchRun = {
   answer: string;
   sources: Evidence[];
   stages: Stage[];
+  plan?: { queries: string[]; used_fallback: boolean };
   quality: {
     passed: boolean;
     citations_found: string[];
@@ -244,6 +245,7 @@ export default function AgentOperationsPage() {
                 <MiniMetric label="Evidence" value={String(run.metrics.retrieved_chunks)} />
                 <MiniMetric label="Citations" value={String(run.quality.citations_found.length)} />
               </div>
+              {run.plan && <div className="mb-4 rounded-xl border border-[#e4ebe4] bg-[#fbfcfa] p-3.5"><div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[#718076]">Research plan {run.plan.used_fallback ? "· original-question fallback" : ""}</div><div className="flex flex-wrap gap-2">{run.plan.queries.map((query) => <span key={query} className="rounded-lg bg-[#edf5ef] px-2.5 py-1.5 text-[10px] font-medium text-[#276348]">{query}</span>)}</div></div>}
               <div className="space-y-3">
                 {run.stages.map((stage, index) => <div key={stage.name} className="relative rounded-xl border border-[#e4ebe4] p-3.5"><div className="flex items-start gap-3"><span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${stage.status === "completed" || stage.status === "passed" ? "bg-[#edf5ef] text-[#276348]" : "bg-amber-50 text-amber-700"}`}>{stage.status === "completed" || stage.status === "passed" ? <CheckCircle2 size={16} /> : <CircleAlert size={16} />}</span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-bold">{stage.agent}</div><span className="text-[10px] font-semibold text-[#87938a]">{duration(stage.duration_ms)}</span></div><div className="mt-1 text-[10px] font-medium text-[#718076]">{stage.name.replaceAll("_", " ")} · {stage.status.replaceAll("_", " ")}</div><p className="mt-2 text-[11px] leading-5 text-[#647168]">{stage.details}</p></div></div>{index < run.stages.length - 1 && <div className="absolute -bottom-3 left-[27px] z-10 h-3 w-px bg-[#dce5dc]" />}</div>)}
               </div>
