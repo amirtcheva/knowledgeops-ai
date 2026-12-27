@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from rag import generate_answer, plan_research_queries
+from rag import generate_answer, plan_research_queries, review_answer_grounding
 from vector_store import search_documents
 
 CITATION_PATTERN = re.compile(r"\[Source:\s*([^\]]+)\]")
@@ -176,7 +176,7 @@ def run_research_workflow(
     citations = set(CITATION_PATTERN.findall(answer))
     invalid_citations = sorted(citations - allowed_sources)
     missing_citations = bool(evidence) and not citations
-    quality_passed = bool(evidence) and not invalid_citations and not missing_citations
+    citation_passed = bool(evidence) and not invalid_citations and not missing_citations
 
     stage_started_at = _timestamp()
     stage_started = time.perf_counter()
@@ -195,13 +195,53 @@ def run_research_workflow(
     stages.append(
         _stage(
             "quality_review",
-            "Citation quality reviewer",
+            "Deterministic citation reviewer",
             quality_status,
             stage_started,
             stage_started_at,
             quality_details,
         )
     )
+
+    grounding_review = {
+        "verdict": "skipped",
+        "supported_claims": [],
+        "unsupported_claims": [],
+        "uncertain_claims": [],
+        "reasoning": "Skipped because evidence or citation prerequisites were not met.",
+        "model": None,
+    }
+    grounding_passed = False
+    if citation_passed:
+        stage_started_at = _timestamp()
+        stage_started = time.perf_counter()
+        try:
+            grounding_review = review_answer_grounding(question, answer, evidence)
+            grounding_passed = grounding_review["verdict"] == "supported"
+            grounding_status = "passed" if grounding_passed else "needs_review"
+            grounding_details = grounding_review.get("reasoning") or (
+                f"Model reviewer verdict: {grounding_review['verdict']}."
+            )
+        except Exception as exc:
+            grounding_review = {
+                **grounding_review,
+                "verdict": "unavailable",
+                "reasoning": f"Grounding reviewer unavailable ({type(exc).__name__}).",
+            }
+            grounding_status = "fallback"
+            grounding_details = grounding_review["reasoning"]
+        stages.append(
+            _stage(
+                "grounding_review",
+                "LLM evidence-grounding reviewer",
+                grounding_status,
+                stage_started,
+                stage_started_at,
+                grounding_details,
+            )
+        )
+
+    quality_passed = citation_passed and grounding_passed
 
     return {
         "run_id": run_id,
@@ -224,7 +264,8 @@ def run_research_workflow(
             "citations_found": sorted(citations),
             "invalid_citations": invalid_citations,
             "missing_citations": missing_citations,
-            "reviewer_type": "deterministic",
+            "reviewer_type": "deterministic + LLM" if citation_passed else "deterministic",
+            "grounding_review": grounding_review,
         },
         "metrics": {
             "retrieved_chunks": len(evidence),
