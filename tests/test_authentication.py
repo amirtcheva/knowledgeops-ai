@@ -231,6 +231,7 @@ def _configure_oidc(monkeypatch):
     monkeypatch.setenv("KNOWLEDGEOPS_OIDC_REDIRECT_URI", "https://api.example.com/auth/callback")
     monkeypatch.setenv("KNOWLEDGEOPS_SESSION_SECRET", "s" * 48)
     monkeypatch.setenv("KNOWLEDGEOPS_WEB_ORIGIN", "https://app.example.com")
+    monkeypatch.setattr(api, "origins", ["https://app.example.com"])
     monkeypatch.setenv(
         "KNOWLEDGEOPS_OIDC_PRINCIPALS",
         json.dumps({
@@ -286,6 +287,8 @@ def test_oidc_callback_maps_verified_identity_to_tenant_session(monkeypatch):
     with TestClient(api.app) as client:
         callback = client.get("/auth/callback", follow_redirects=False)
         identity = client.get("/auth/me")
+        logout = client.post("/auth/logout", headers={"Origin": "https://app.example.com"})
+        signed_out_identity = client.get("/auth/me")
 
     assert callback.status_code == 303
     assert callback.headers["location"] == "https://app.example.com"
@@ -296,6 +299,8 @@ def test_oidc_callback_maps_verified_identity_to_tenant_session(monkeypatch):
         "role": "operator",
         "auth_method": "oidc",
     }
+    assert logout.status_code == 200
+    assert signed_out_identity.status_code == 401
 
 
 def test_oidc_rejects_unmapped_identity(monkeypatch):
@@ -324,3 +329,32 @@ def test_oidc_login_is_not_exposed_when_provider_is_unconfigured(monkeypatch):
     with TestClient(api.app) as client:
         response = client.get("/auth/login")
     assert response.status_code == 404
+
+
+
+def test_oidc_mutating_requests_require_an_allowed_origin(monkeypatch):
+    issuer = _configure_oidc(monkeypatch)
+
+    class FakeOIDCClient:
+        async def authorize_access_token(self, request):
+            return {"userinfo": {"sub": "subject-123"}}
+
+        async def load_server_metadata(self):
+            return {"issuer": issuer}
+
+    monkeypatch.setattr(api, "get_oidc_client", lambda: FakeOIDCClient())
+    with TestClient(api.app) as client:
+        callback = client.get("/auth/callback")
+        missing_origin = client.post("/documents")
+        untrusted_origin = client.post(
+            "/documents", headers={"Origin": "https://attacker.example"}
+        )
+        trusted_origin = client.post(
+            "/documents", headers={"Origin": "https://app.example.com"}
+        )
+
+    assert callback.status_code == 303
+    assert missing_origin.status_code == 403
+    assert untrusted_origin.status_code == 403
+    # The trusted request passes the CSRF check and reaches FastAPI body validation.
+    assert trusted_origin.status_code == 422
