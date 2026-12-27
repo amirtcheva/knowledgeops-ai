@@ -1,0 +1,15 @@
+Northstar Labs Information Security Policy
+Version: 1.0
+Status: Fictional demonstration policy
+
+Account security
+Multi-factor authentication (MFA) is required for all employee accounts that access company systems. Employees must use the company-approved password manager and must never share passwords, recovery codes, or MFA approval prompts. Suspected credential exposure must be reported to the Security Team immediately.
+
+Lost or stolen devices
+A lost or stolen company device must be reported to the Security Team within 30 minutes of discovery. The employee must notify their manager as well. The Security Team will remotely revoke active sessions and assess whether device wipe or additional incident response is required. Employees must not attempt to recover company data using an unapproved service.
+
+Device protection
+Company laptops and mobile devices must use full-disk encryption, automatic screen locking, and supported operating-system security updates. Employees must not disable endpoint protection or install software from untrusted sources.
+
+Phishing and suspicious activity
+Employees should report suspected phishing messages using the approved email-reporting control. Do not click links, open attachments, or reply to suspected phishing messages. Security incidents must be reported even when the employee is unsure whether information was exposed.
