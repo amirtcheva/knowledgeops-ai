@@ -281,14 +281,28 @@ def save_documents(documents, sources, embeddings, owner_subject=None):
                 connection.execute(
                     """
                     INSERT INTO documents (source, content, embedding, embedding_vector)
-                    VALUES (?, ?, ?, ?::vector)
+                    SELECT ?, ?, ?, ?::vector
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM documents
+                        WHERE source = ? AND content = ?
+                    )
                     """,
-                    (source, document, serialized_embedding, serialized_embedding),
+                    (
+                        source, document, serialized_embedding, serialized_embedding,
+                        source, document,
+                    ),
                 )
             else:
                 connection.execute(
-                    "INSERT INTO documents (source, content, embedding) VALUES (?, ?, ?)",
-                    (source, document, serialized_embedding),
+                    """
+                    INSERT INTO documents (source, content, embedding)
+                    SELECT ?, ?, ?
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM documents
+                        WHERE source = ? AND content = ?
+                    )
+                    """,
+                    (source, document, serialized_embedding, source, document),
                 )
 
         if owner_subject:
