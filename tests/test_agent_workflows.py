@@ -107,7 +107,7 @@ def test_research_workflow_requests_review_when_no_evidence_is_found(monkeypatch
 
 def test_research_workflow_endpoint_returns_execution_trace(monkeypatch):
     monkeypatch.setattr(api, "initialize_database", lambda: None)
-    monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["policy.pdf"], object()))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: (["chunk"], ["policy.pdf"], object()))
     expected = {
         "run_id": "run-123",
         "status": "completed",
@@ -133,7 +133,7 @@ def test_research_workflow_endpoint_returns_execution_trace(monkeypatch):
 
 def test_research_workflow_endpoint_requires_documents(monkeypatch):
     monkeypatch.setattr(api, "initialize_database", lambda: None)
-    monkeypatch.setattr(api, "load_documents", lambda: ([], [], None))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: ([], [], None))
 
     with TestClient(api.app) as client:
         response = client.post(
