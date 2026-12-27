@@ -181,9 +181,10 @@ export default function Home() {
           message?: string;
         };
         if (event.event === "token" && event.token) {
+          const token = event.token;
           setConversation((previous) => previous.map((turn, index) =>
             index === previous.length - 1
-              ? { ...turn, answer: turn.answer + event.token }
+              ? { ...turn, answer: turn.answer + token }
               : turn
           ));
         } else if (event.event === "done") {
