@@ -155,14 +155,7 @@ origins = [
     ).split(",")
     if origin.strip()
 ]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["X-Request-ID"],
-)
+
 
 
 def record_request_audit(
@@ -270,6 +263,15 @@ async def authenticate_tenant(request: Request, call_next):
         return response
     finally:
         storage.reset_current_tenant(token)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
+)
 
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=4000)
