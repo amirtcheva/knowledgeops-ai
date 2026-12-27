@@ -37,6 +37,7 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 | POST | `/search` | Semantic search |
 | POST | `/ask` | Retrieve evidence and generate a grounded answer |
 | POST | `/workflows/research` | Run retrieval, grounded synthesis, citation review, and persist the execution trace |
+| POST | `/evaluations/run` | Run a curated retrieval or answer-quality evaluation against indexed documents |
 | GET | `/workflows/runs` | List recent workflow runs (supports `limit` and `offset`) |
 | GET | `/workflows/runs/{run_id}` | Retrieve a complete saved workflow execution |
 
@@ -74,6 +75,10 @@ python answer_evaluation.py --dataset evals/my-answer-dataset.json --top-k 5 --o
 ```
 
 This harness invokes the configured answer-generation provider for answerable cases and may incur model usage costs. Its fact checks use normalized phrase matching, not semantic interpretation. It is an explicit, reproducible quality proxy—not an LLM judge and not proof of factual correctness, completeness, or faithfulness. Human review remains necessary.
+
+## Evaluation dashboard
+
+Open `/agents/evaluations` from Agent Operations to run either evaluation type in the browser. Paste or edit a JSON dataset, choose top-k, run the suite, and inspect aggregate metrics and per-case failures. The dashboard calls `POST /evaluations/run`. Evaluation reports are currently session-only and are not persisted or available as historical trends.
 
 ## Security status
 
