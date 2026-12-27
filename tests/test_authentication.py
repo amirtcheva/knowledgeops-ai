@@ -303,6 +303,82 @@ def test_oidc_callback_maps_verified_identity_to_tenant_session(monkeypatch):
     assert signed_out_identity.status_code == 401
 
 
+def test_oidc_callback_maps_verified_email_to_tenant_session(monkeypatch):
+    issuer = _configure_oidc(monkeypatch)
+    monkeypatch.delenv("KNOWLEDGEOPS_OIDC_PRINCIPALS")
+    monkeypatch.setenv(
+        "KNOWLEDGEOPS_OIDC_EMAIL_PRINCIPALS",
+        json.dumps({
+            "Owner@Example.com": {
+                "tenant_id": "tenant-sso",
+                "subject": "portfolio-admin",
+                "role": "admin",
+            }
+        }),
+    )
+
+    class FakeOIDCClient:
+        async def authorize_access_token(self, request):
+            return {
+                "userinfo": {
+                    "sub": "google-subject-456",
+                    "email": "owner@example.com",
+                    "email_verified": True,
+                }
+            }
+
+        async def load_server_metadata(self):
+            return {"issuer": issuer}
+
+    monkeypatch.setattr(api, "get_oidc_client", lambda: FakeOIDCClient())
+    with TestClient(api.app) as client:
+        callback = client.get("/auth/callback", follow_redirects=False)
+        identity = client.get("/auth/me")
+
+    assert callback.status_code == 303
+    assert identity.status_code == 200
+    assert identity.json() == {
+        "tenant_id": "tenant-sso",
+        "subject": "portfolio-admin",
+        "role": "admin",
+        "auth_method": "oidc",
+    }
+
+
+def test_oidc_email_mapping_rejects_unverified_email(monkeypatch):
+    issuer = _configure_oidc(monkeypatch)
+    monkeypatch.delenv("KNOWLEDGEOPS_OIDC_PRINCIPALS")
+    monkeypatch.setenv(
+        "KNOWLEDGEOPS_OIDC_EMAIL_PRINCIPALS",
+        json.dumps({
+            "owner@example.com": {
+                "tenant_id": "tenant-sso",
+                "subject": "portfolio-admin",
+                "role": "admin",
+            }
+        }),
+    )
+
+    class FakeOIDCClient:
+        async def authorize_access_token(self, request):
+            return {
+                "userinfo": {
+                    "sub": "google-subject-456",
+                    "email": "owner@example.com",
+                    "email_verified": False,
+                }
+            }
+
+        async def load_server_metadata(self):
+            return {"issuer": issuer}
+
+    monkeypatch.setattr(api, "get_oidc_client", lambda: FakeOIDCClient())
+    with TestClient(api.app) as client:
+        callback = client.get("/auth/callback")
+
+    assert callback.status_code == 403
+
+
 def test_oidc_rejects_unmapped_identity(monkeypatch):
     issuer = _configure_oidc(monkeypatch)
 

@@ -5,6 +5,7 @@ An AI-powered knowledge operations platform evolving from a document RAG assista
 ## Architecture and security
 
 - [System architecture](docs/architecture.md)
+- [Free hosted deployment guide](docs/free-deployment.md)
 - [Security model and known limitations](SECURITY.md)
 
 ## Current architecture
@@ -142,7 +143,7 @@ Principal IDs are the stable `subject` values from API-key or OIDC principal con
 
 ### OpenID Connect sign-in
 
-The API supports an optional OIDC authorization-code flow for browser users. Configure the provider's HTTPS discovery URL, client ID/secret, exact callback URL, a random session signing secret (at least 32 characters), and an explicit allowlist mapping each verified `issuer|subject` pair to a tenant, stable application subject, and role. The API validates the OIDC response through Authlib, maps only allowlisted identities, and stores only the mapped principal in an HttpOnly, signed session cookie; access and ID tokens are not stored in the application session.
+The API supports an optional OIDC authorization-code flow for browser users. Configure the provider's HTTPS discovery URL, client ID/secret, exact callback URL, a random session signing secret (at least 32 characters), and an explicit allowlist mapping each verified `issuer|subject` pair to a tenant, stable application subject, and role. The API validates the OIDC response through Authlib, maps only allowlisted identities, and stores only the mapped principal in an HttpOnly, signed session cookie; access and ID tokens are not stored in the application session. Identity allowlists can use the exact verified `issuer|subject` pair or an explicitly allowlisted email address; email mappings are accepted only when the provider asserts `email_verified=true`.
 
 Required server-side settings:
 
@@ -154,6 +155,8 @@ KNOWLEDGEOPS_OIDC_REDIRECT_URI=https://api.example.com/auth/callback
 KNOWLEDGEOPS_SESSION_SECRET=<random secret of at least 32 characters>
 KNOWLEDGEOPS_WEB_ORIGIN=https://app.example.com
 KNOWLEDGEOPS_OIDC_PRINCIPALS={"https://identity.example.com|provider-subject":{"tenant_id":"acme","subject":"alice","role":"admin"}}
+# Alternative to the issuer|subject mapping; only verified provider emails are accepted.
+KNOWLEDGEOPS_OIDC_EMAIL_PRINCIPALS={"alice@example.com":{"tenant_id":"acme","subject":"alice","role":"admin"}}
 ```
 
 Start sign-in at `GET /auth/login`; the provider must register the exact callback URI. `GET /auth/me` returns the mapped principal and authentication method. `POST /auth/logout` clears the local session; it does not claim provider-wide single logout. Configure `CORS_ORIGINS` to the exact frontend origin. State-changing requests authenticated by an OIDC session require an `Origin` header that exactly matches this allowlist; missing and untrusted origins are rejected. In production the session cookie is Secure and HttpOnly. If the frontend and API are on different sites, configure HTTPS and `KNOWLEDGEOPS_SESSION_SAME_SITE=none`; keep the API CORS allowlist narrow. Docker Compose forwards the OIDC/session environment variables to the API container.
