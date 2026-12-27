@@ -119,6 +119,13 @@ def migrate_sqlite_to_postgres(sqlite_path, tenant_id="default", dry_run=False):
                         [tuple(row[name] for name in columns) for row in rows],
                     )
 
+                # SQLite stores embeddings as JSON text; populate the native vector column
+                # after copying them into PostgreSQL.
+                connection.execute(
+                    "UPDATE documents SET embedding_vector = embedding::vector(384) "
+                    "WHERE embedding_vector IS NULL AND embedding IS NOT NULL"
+                )
+
                 # Explicitly copied document IDs must advance the BIGSERIAL sequence.
                 connection.execute(
                     "SELECT setval(pg_get_serial_sequence('documents', 'id'), "

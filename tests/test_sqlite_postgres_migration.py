@@ -81,7 +81,7 @@ def test_sqlite_migration_copies_all_tenant_data_and_refuses_existing_target(
         )
         source.execute(
             "INSERT INTO documents (id, source, content, embedding) VALUES (?, ?, ?, ?)",
-            (7, "guide.txt", "Migration source document", "[0.1, 0.2]"),
+            (7, "guide.txt", "Migration source document", json.dumps([0.1] * 384)),
         )
         source.execute(
             """
