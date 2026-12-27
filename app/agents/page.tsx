@@ -93,11 +93,6 @@ export default function AgentOperationsPage() {
       const response = await fetch(`${API_BASE}/workflows/runs/${encodeURIComponent(runId)}`);
       if (!response.ok) throw new Error("Could not load the selected workflow run.");
       setRun(await response.json() as ResearchRun);
-      const historyResponse = await fetch(`${API_BASE}/workflows/runs?limit=20`);
-      if (historyResponse.ok) {
-        const historyData = await historyResponse.json() as { runs: RunSummary[] };
-        setHistory(historyData.runs);
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the selected workflow run.");
     }
@@ -120,6 +115,11 @@ export default function AgentOperationsPage() {
         throw new Error(body?.detail || `Workflow request failed (${response.status})`);
       }
       setRun(await response.json() as ResearchRun);
+      const historyResponse = await fetch(`${API_BASE}/workflows/runs?limit=20`);
+      if (historyResponse.ok) {
+        const historyData = await historyResponse.json() as { runs: RunSummary[] };
+        setHistory(historyData.runs);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start the research workflow.");
     } finally {
