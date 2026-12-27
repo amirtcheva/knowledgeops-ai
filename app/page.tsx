@@ -89,7 +89,8 @@ export default function Home() {
           setConversations([migrated]);
           setActiveConversationId(migrated.id);
         } else if (parsed && typeof parsed === "object" && "conversations" in parsed && Array.isArray(parsed.conversations)) {
-          const restored = parsed.conversations.filter((item): item is ChatConversation =>
+          const savedState = parsed as { conversations: unknown[]; activeConversationId?: unknown };
+          const restored = savedState.conversations.filter((item): item is ChatConversation =>
             item && typeof item.id === "string" && typeof item.title === "string" &&
             Array.isArray(item.turns) && typeof item.updatedAt === "string"
           ).map((item) => ({ ...item, turns: item.turns.filter((turn: ChatTurn) =>
@@ -98,8 +99,8 @@ export default function Home() {
           if (restored.length) {
             setConversations(restored);
             setActiveConversationId(
-              restored.some((item) => item.id === parsed.activeConversationId)
-                ? parsed.activeConversationId as string : restored[0].id
+              restored.some((item) => item.id === savedState.activeConversationId)
+                ? savedState.activeConversationId as string : restored[0].id
             );
           }
         }
