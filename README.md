@@ -37,7 +37,9 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 | POST | `/search` | Semantic search |
 | POST | `/ask` | Retrieve evidence and generate a grounded answer |
 | POST | `/workflows/research` | Run retrieval, grounded synthesis, citation review, and persist the execution trace |
-| POST | `/evaluations/run` | Run and persist a curated retrieval or answer-quality evaluation |\n| GET | `/evaluations/runs` | List recent saved evaluation runs (supports `limit` and `offset`) |\n| GET | `/evaluations/runs/{run_id}` | Retrieve a complete saved evaluation report |
+| POST | `/evaluations/run` | Run and persist a curated retrieval or answer-quality evaluation |
+| GET | `/evaluations/runs` | List recent saved evaluation runs (supports `limit` and `offset`) |
+| GET | `/evaluations/runs/{run_id}` | Retrieve a complete saved evaluation report |
 | GET | `/workflows/runs` | List recent workflow runs (supports `limit` and `offset`) |
 | GET | `/workflows/runs/{run_id}` | Retrieve a complete saved workflow execution |
 
