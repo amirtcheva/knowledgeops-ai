@@ -344,6 +344,7 @@ class WorkflowReviewRequest(BaseModel):
 @app.on_event("startup")
 def startup() -> None:
     validate_auth_configuration()
+    rate_limit_settings()
     if not configured_api_keys():
         logger.warning(
             "API authentication is disabled in development; bind the API to localhost only."
