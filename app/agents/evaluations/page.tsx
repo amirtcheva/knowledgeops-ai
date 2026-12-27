@@ -70,9 +70,10 @@ function prettyMetric(key: string) {
   return key.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function displayMetric(value: number | null) {
+function displayMetric(key: string, value: number | null) {
   if (value === null) return "N/A";
-  if (value >= 0 && value <= 1) return `${(value * 100).toFixed(1)}%`;
+  const isRate = key.includes("rate") || key.includes("accuracy") || key.includes("coverage") || key.includes("pass_rate");
+  if (isRate) return `${(value * 100).toFixed(1)}%`;
   return value.toLocaleString();
 }
 
@@ -189,7 +190,7 @@ export default function EvaluationDashboardPage() {
             {!report && !busy ? <div className="grid min-h-[320px] place-items-center rounded-xl border border-dashed border-[#dce5dc] bg-[#fbfcfa] px-6 text-center"><div><div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-xl bg-[#edf5ef] text-[#276348]"><BarChart3 size={20} /></div><div className="text-sm font-semibold">No evaluation report yet</div><p className="mt-1 max-w-xs text-xs leading-5 text-[#87938a]">Choose an evaluation type, add test cases, and run the suite to inspect quality metrics.</p></div></div> : busy ? <div className="grid min-h-[320px] place-items-center text-center"><div><LoaderCircle size={28} className="mx-auto animate-spin text-[#276348]" /><p className="mt-3 text-xs font-semibold text-[#526157]">Evaluating your knowledge base</p><p className="mt-1 text-[11px] text-[#87938a]">Retrieving evidence{evaluationType === "answer" ? " and generating answers" : ""}...</p></div></div> : report && <div>
               <div className="mb-4 flex flex-wrap items-center gap-2"><span className="rounded-full bg-[#edf5ef] px-2.5 py-1 text-[10px] font-bold text-[#205b43]">{report.evaluation_type === "retrieval" ? "Retrieval evaluation" : "Answer-quality proxy"}</span><span className="text-[10px] text-[#87938a]">Top {report.top_k} · {report.dataset_size} cases</span></div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {metricEntries.map(([key, value]) => <div key={key} className="rounded-xl bg-[#f6f8f5] p-3"><div className="text-[9px] font-semibold uppercase tracking-wider text-[#87938a]">{prettyMetric(key)}</div><div className="mt-1 text-xl font-bold tracking-tight text-[#26372d]">{displayMetric(value)}</div></div>)}
+                {metricEntries.map(([key, value]) => <div key={key} className="rounded-xl bg-[#f6f8f5] p-3"><div className="text-[9px] font-semibold uppercase tracking-wider text-[#87938a]">{prettyMetric(key)}</div><div className="mt-1 text-xl font-bold tracking-tight text-[#26372d]">{displayMetric(key, value)}</div></div>)}
               </div>
               <div className="mt-5 space-y-3">
                 <div className="text-xs font-bold">Case-by-case results</div>
