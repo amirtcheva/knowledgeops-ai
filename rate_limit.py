@@ -1,10 +1,12 @@
-"""Bounded, process-local sliding-window rate limiting for authenticated API principals."""
+"""Sliding-window rate limiting with process-local and shared Redis backends."""
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import threading
 import time
+import uuid
 from collections import deque
 from typing import Any
 
@@ -29,8 +31,8 @@ def rate_limit_settings() -> dict[str, int]:
 class SlidingWindowRateLimiter:
     """Thread-safe sliding-window limiter with a hard cap on in-memory buckets.
 
-    State is local to one Python process. Multi-worker and multi-instance deployments
-    must use a shared limiter (for example Redis) before relying on global quotas.
+    State is local to one Python process. Use Redis for shared quotas across workers
+    or application instances.
     """
 
     def __init__(self, max_buckets: int = 10000) -> None:
@@ -82,3 +84,97 @@ class SlidingWindowRateLimiter:
                 "retry_after": 0,
                 "reset_after": reset_after,
             }
+
+    async def async_check(
+        self, key: str, limit: int, window_seconds: int
+    ) -> dict[str, Any]:
+        """Async adapter used by the API middleware."""
+        return self.check(key, limit, window_seconds)
+
+    async def close(self) -> None:
+        """Match the Redis backend lifecycle; no resources need closing."""
+
+
+_REDIS_SLIDING_WINDOW_SCRIPT = """
+local key = KEYS[1]
+local window_ms = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local member = ARGV[3]
+local clock = redis.call('TIME')
+local now_ms = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+
+redis.call('ZREMRANGEBYSCORE', key, '-inf', now_ms - window_ms)
+local count = redis.call('ZCARD', key)
+
+if count >= limit then
+    local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+    local retry_after = math.max(1, math.ceil((tonumber(oldest[2]) + window_ms - now_ms) / 1000))
+    return {0, 0, retry_after, retry_after}
+end
+
+redis.call('ZADD', key, now_ms, member)
+redis.call('PEXPIRE', key, window_ms)
+count = count + 1
+
+local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+local reset_after = math.max(1, math.ceil((tonumber(oldest[2]) + window_ms - now_ms) / 1000))
+return {1, math.max(0, limit - count), 0, reset_after}
+"""
+
+
+class RedisSlidingWindowRateLimiter:
+    """Atomic Redis-backed sliding-window limiter shared across workers and instances."""
+
+    def __init__(self, redis_url: str, key_prefix: str = "knowledgeops:rate-limit") -> None:
+        if not redis_url:
+            raise ValueError("A Redis URL is required for the Redis rate limiter.")
+        from redis.asyncio import Redis
+
+        self._client = Redis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+            health_check_interval=30,
+        )
+        self._script = self._client.register_script(_REDIS_SLIDING_WINDOW_SCRIPT)
+        self._key_prefix = key_prefix
+
+    async def async_check(
+        self, key: str, limit: int, window_seconds: int
+    ) -> dict[str, Any]:
+        if limit < 1 or window_seconds < 1:
+            raise ValueError("limit and window_seconds must be positive.")
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        try:
+            result = await self._script(
+                keys=[f"{self._key_prefix}:{digest}"],
+                args=[window_seconds * 1000, limit, uuid.uuid4().hex],
+            )
+        except Exception as exc:
+            raise RuntimeError("The shared Redis rate limiter is unavailable.") from exc
+        return {
+            "allowed": bool(int(result[0])),
+            "remaining": int(result[1]),
+            "retry_after": int(result[2]),
+            "reset_after": int(result[3]),
+        }
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+
+def create_rate_limiter():
+    """Build the configured limiter; Redis is opt-in and fails closed when unavailable."""
+    backend = os.getenv("KNOWLEDGEOPS_RATE_LIMIT_BACKEND", "memory").strip().lower()
+    if backend == "memory":
+        return SlidingWindowRateLimiter(max_buckets=10000)
+    if backend == "redis":
+        redis_url = os.getenv("KNOWLEDGEOPS_REDIS_URL", "").strip()
+        if not redis_url:
+            raise RuntimeError(
+                "KNOWLEDGEOPS_REDIS_URL is required when "
+                "KNOWLEDGEOPS_RATE_LIMIT_BACKEND=redis."
+            )
+        return RedisSlidingWindowRateLimiter(redis_url)
+    raise RuntimeError("KNOWLEDGEOPS_RATE_LIMIT_BACKEND must be 'memory' or 'redis'.")
