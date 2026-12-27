@@ -174,6 +174,7 @@ def configured_oidc_principals() -> dict[str, dict[str, str]]:
         if not isinstance(identity, str) or "|" not in identity:
             raise RuntimeError("OIDC principal keys must use the issuer|subject format.")
         issuer, subject_id = identity.split("|", 1)
+        issuer = issuer.rstrip("/")
         if not issuer.startswith("https://") or not subject_id.strip():
             raise RuntimeError("OIDC principal keys need an HTTPS issuer and subject.")
         if not isinstance(entry, dict):
@@ -187,7 +188,7 @@ def configured_oidc_principals() -> dict[str, dict[str, str]]:
             raise RuntimeError("OIDC principal subject must contain 1 to 128 characters.")
         if role not in ALLOWED_ROLES:
             raise RuntimeError("OIDC principal role must be admin, operator, reviewer, or viewer.")
-        normalized[identity] = {
+        normalized[issuer + "|" + subject_id] = {
             "tenant_id": tenant_id, "subject": subject.strip(), "role": role
         }
     return normalized
@@ -528,12 +529,14 @@ async def oidc_callback(request: Request):
     try:
         client = get_oidc_client()
         token = await client.authorize_access_token(request)
+        # Authlib validates the OIDC ID token signature, issuer, audience, expiry,
+        # and nonce, and exposes its verified claims as token["userinfo"].
         userinfo = token.get("userinfo")
-        if not userinfo:
-            userinfo = await client.userinfo(token=token)
+        if not isinstance(userinfo, dict):
+            raise ValueError("The provider did not return verified OpenID Connect ID-token claims.")
         metadata = await client.load_server_metadata()
         issuer = metadata.get("issuer", "")
-        subject_id = userinfo.get("sub", "") if isinstance(userinfo, dict) else ""
+        subject_id = userinfo.get("sub", "")
         if not issuer or not subject_id:
             raise ValueError("The identity provider did not return a verified issuer and subject.")
         identity_key = issuer.rstrip("/") + "|" + subject_id
