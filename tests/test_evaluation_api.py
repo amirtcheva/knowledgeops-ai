@@ -1,3 +1,5 @@
+from fastapi.testclient import TestClient
+
 import api
 
 
@@ -18,7 +20,7 @@ def test_retrieval_evaluation_endpoint_returns_report(monkeypatch):
         return expected
 
     monkeypatch.setattr(api, "evaluate_retrieval", fake_evaluate)
-    with api.TestClient(api.app) as client:
+    with TestClient(api.app) as client:
         response = client.post("/evaluations/run", json={
             "evaluation_type": "retrieval",
             "top_k": 3,
