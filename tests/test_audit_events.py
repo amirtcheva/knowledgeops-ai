@@ -23,11 +23,16 @@ def test_request_audit_records_principal_status_and_request_id_per_tenant(tmp_pa
     )
 
     with TestClient(api.app) as client:
+        unauthorized = client.get("/documents", headers={"Origin": "http://localhost:3000"})
         viewer_read = client.get("/documents", headers={"X-API-Key": "v" * 40})
         denied_audit = client.get("/audit/events", headers={"X-API-Key": "v" * 40})
         tenant_a_events = client.get("/audit/events", headers={"X-API-Key": "a" * 40})
         tenant_b_events = client.get("/audit/events", headers={"X-API-Key": "b" * 40})
 
+    assert unauthorized.status_code == 401
+    assert unauthorized.headers["access-control-allow-origin"] == "http://localhost:3000"
+    assert "x-request-id" in unauthorized.headers["access-control-expose-headers"].lower()
+    assert unauthorized.headers["x-request-id"]
     assert viewer_read.status_code == 200
     assert viewer_read.headers["x-request-id"]
     assert denied_audit.status_code == 403
