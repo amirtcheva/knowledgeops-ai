@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Activity, ArrowLeft, ArrowRight, CheckCircle2, CircleAlert,
-  FileText, LoaderCircle, Play, ShieldCheck, Sparkles, Workflow
+  BarChart3, FileText, LoaderCircle, Play, ShieldCheck, Sparkles, Workflow
 } from "lucide-react";
 
 type Evidence = { source?: string; text?: string; score?: number };
@@ -135,7 +135,7 @@ export default function AgentOperationsPage() {
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#205b43] text-white"><Workflow size={19} /></span>
             <div><div className="text-sm font-bold">KnowledgeOps <span className="text-[#205b43]">AI</span></div><div className="text-[10px] font-semibold uppercase tracking-[.14em] text-[#87938a]">Agent operations</div></div>
           </div>
-          <Link href="/" className="inline-flex items-center gap-2 rounded-lg border border-[#e3e9e3] px-3 py-2 text-xs font-semibold text-[#526157] hover:bg-[#f7faf7]"><ArrowLeft size={14} /> Workspace</Link>
+          <div className="flex items-center gap-2"><Link href="/agents/evaluations" className="inline-flex items-center gap-2 rounded-lg bg-[#edf5ef] px-3 py-2 text-xs font-semibold text-[#205b43] hover:bg-[#e2efe5]"><BarChart3 size={14} /> Evaluation lab</Link><Link href="/" className="inline-flex items-center gap-2 rounded-lg border border-[#e3e9e3] px-3 py-2 text-xs font-semibold text-[#526157] hover:bg-[#f7faf7]"><ArrowLeft size={14} /> Workspace</Link></div>
         </div>
       </header>
 
