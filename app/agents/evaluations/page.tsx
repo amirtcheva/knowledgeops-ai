@@ -57,6 +57,7 @@ type EvaluationResult = {
 };
 
 type EvaluationReport = {
+  run_id?: string;
   evaluation_type: "retrieval" | "answer";
   dataset_size: number;
   top_k: number;
@@ -66,7 +67,18 @@ type EvaluationReport = {
   notes: string[];
 };
 
-type EvaluationRunSummary = {\n  run_id: string;\n  evaluation_type: "retrieval" | "answer";\n  status: string;\n  started_at: string;\n  completed_at: string;\n  dataset_size: number;\n  top_k: number;\n  metrics: Record<string, number | null>;\n};\n\nfunction prettyMetric(key: string) {
+type EvaluationRunSummary = {
+  run_id: string;
+  evaluation_type: "retrieval" | "answer";
+  status: string;
+  started_at: string;
+  completed_at: string;
+  dataset_size: number;
+  top_k: number;
+  metrics: Record<string, number | null>;
+};
+
+function prettyMetric(key: string) {
   return key.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
@@ -84,7 +96,11 @@ export default function EvaluationDashboardPage() {
   const [report, setReport] = useState<EvaluationReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");\n  const [history, setHistory] = useState<EvaluationRunSummary[]>([]);\n  const [historyBusy, setHistoryBusy] = useState(false);\n  const [historyError, setHistoryError] = useState("");\n  const [selectedRunId, setSelectedRunId] = useState("");
+  const [notice, setNotice] = useState("");
+  const [history, setHistory] = useState<EvaluationRunSummary[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [selectedRunId, setSelectedRunId] = useState("");
 
   const metricEntries = useMemo(
     () => report ? Object.entries(report.metrics).filter((entry): entry is [string, number | null] =>
@@ -93,7 +109,42 @@ export default function EvaluationDashboardPage() {
     [report]
   );
 
-  const refreshHistory = useCallback(async () => {\n    setHistoryBusy(true);\n    setHistoryError("");\n    try {\n      const response = await fetch(`${API_BASE}/evaluations/runs?limit=20&offset=0`);\n      const body = await response.json().catch(() => null);\n      if (!response.ok) throw new Error(body?.detail || `History unavailable (${response.status}).`);\n      setHistory(body.runs as EvaluationRunSummary[]);\n    } catch (err) {\n      setHistoryError(err instanceof Error ? err.message : "Could not load evaluation history.");\n    } finally {\n      setHistoryBusy(false);\n    }\n  }, []);\n\n  useEffect(() => {\n    void refreshHistory();\n  }, [refreshHistory]);\n\n  async function openSavedRun(runId: string) {\n    setHistoryError("");\n    setSelectedRunId(runId);\n    try {\n      const response = await fetch(`${API_BASE}/evaluations/runs/${encodeURIComponent(runId)}`);\n      const body = await response.json().catch(() => null);\n      if (!response.ok) throw new Error(body?.detail || `Could not load run (${response.status}).`);\n      setReport({ ...body.report, evaluation_type: body.evaluation_type, run_id: body.run_id });\n      setEvaluationType(body.evaluation_type);\n      setTopK(String(body.top_k));\n      setNotice(`Loaded saved evaluation ${runId.slice(0, 8)}.`);\n    } catch (err) {\n      setHistoryError(err instanceof Error ? err.message : "Could not load saved evaluation.");\n    }\n  }\n\n  function changeEvaluationType(next: "retrieval" | "answer") {
+  const refreshHistory = useCallback(async () => {
+    setHistoryBusy(true);
+    setHistoryError("");
+    try {
+      const response = await fetch(`${API_BASE}/evaluations/runs?limit=20&offset=0`);
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.detail || `History unavailable (${response.status}).`);
+      setHistory(body.runs as EvaluationRunSummary[]);
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : "Could not load evaluation history.");
+    } finally {
+      setHistoryBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshHistory();
+  }, [refreshHistory]);
+
+  async function openSavedRun(runId: string) {
+    setHistoryError("");
+    setSelectedRunId(runId);
+    try {
+      const response = await fetch(`${API_BASE}/evaluations/runs/${encodeURIComponent(runId)}`);
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.detail || `Could not load run (${response.status}).`);
+      setReport({ ...body.report, evaluation_type: body.evaluation_type, run_id: body.run_id });
+      setEvaluationType(body.evaluation_type);
+      setTopK(String(body.top_k));
+      setNotice(`Loaded saved evaluation ${runId.slice(0, 8)}.`);
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : "Could not load saved evaluation.");
+    }
+  }
+
+  function changeEvaluationType(next: "retrieval" | "answer") {
     setEvaluationType(next);
     setDataset(JSON.stringify(next === "retrieval" ? retrievalExample : answerExample, null, 2));
     setReport(null);
