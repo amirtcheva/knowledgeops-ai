@@ -123,6 +123,7 @@ def test_principal_roles_restrict_operations_and_attribute_review_decisions(tmp_
         storage.reset_current_tenant(token)
 
     with TestClient(api.app) as client:
+        viewer_identity = client.get("/auth/me", headers={"X-API-Key": "v" * 40})
         viewer_read = client.get("/documents", headers={"X-API-Key": "v" * 40})
         viewer_upload = client.post(
             "/documents",
@@ -154,6 +155,10 @@ def test_principal_roles_restrict_operations_and_attribute_review_decisions(tmp_
             json={"decision": "approved", "note": "Checked against the evidence."},
         )
 
+    assert viewer_identity.status_code == 200
+    assert viewer_identity.json() == {
+        "tenant_id": "tenant-a", "subject": "reader-1", "role": "viewer"
+    }
     assert viewer_read.status_code == 200
     assert viewer_upload.status_code == 403
     assert viewer_review.status_code == 403
