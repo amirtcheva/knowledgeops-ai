@@ -138,7 +138,7 @@ Open `/agents/evaluations` from Agent Operations to run retrieval, answer-qualit
 
 ## Request audit trail
 
-Every authenticated API request receives an \`X-Request-ID\` response header and writes a tenant-local audit event with the principal subject and role, HTTP method, path, status code, duration, and timestamp. The browser can read the request ID because it is exposed through CORS. The \`GET /audit/events\` endpoint is restricted to \`admin\` principals and supports \`limit\`, \`offset\`, and an optional \`subject\` filter.
+Every authenticated API request receives an `X-Request-ID` response header and writes a tenant-local audit event with the principal subject and role, HTTP method, path, status code, duration, and timestamp. The browser can read the request ID because it is exposed through CORS. The `GET /audit/events` endpoint is restricted to `admin` principals and supports `limit`, `offset`, and an optional `subject` filter.
 
 Audit records deliberately exclude request bodies, document contents, API keys, and other headers. Public health/schema requests and CORS preflight requests are not recorded. Requests with invalid API keys cannot be attributed to a tenant and are written to server logs instead. Audit records are stored in the tenant's local SQLite file; they are useful for development traceability but are not tamper-proof, centralized, or a substitute for production SIEM/audit infrastructure.
 
