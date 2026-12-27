@@ -230,18 +230,18 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
 
     def events():
         if not results:
-            yield f"data: {json.dumps({'event': 'token', 'token': 'I cannot find sufficient evidence in the uploaded documents.'})}\\n\\n"
+            yield f"data: {json.dumps({'event': 'token', 'token': 'I cannot find sufficient evidence in the uploaded documents.'})}\n\n"
         else:
             try:
                 for token in generate_answer_stream(request.question, results, history):
                     if token:
-                        yield f"data: {json.dumps({'event': 'token', 'token': token})}\\n\\n"
+                        yield f"data: {json.dumps({'event': 'token', 'token': token})}\n\n"
             except Exception:
                 logger.exception("Streaming answer generation failed")
-                yield f"data: {json.dumps({'event': 'error', 'message': 'Answer generation failed.'})}\\n\\n"
+                yield f"data: {json.dumps({'event': 'error', 'message': 'Answer generation failed.'})}\n\n"
                 return
 
-        yield f"data: {json.dumps({'event': 'done', 'sources': results})}\\n\\n"
+        yield f"data: {json.dumps({'event': 'done', 'sources': results})}\n\n"
 
     return StreamingResponse(
         events(),
