@@ -137,3 +137,62 @@ def test_postgres_storage_persists_records_and_isolates_tenant_schemas(monkeypat
                         sql.Identifier(_postgres_tenant_schema(tenant_id))
                     )
                 )
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_POSTGRES_URL"),
+    reason="Set TEST_POSTGRES_URL to run PostgreSQL integration tests.",
+)
+def test_postgres_document_permissions_and_run_ownership(monkeypatch):
+    import psycopg
+    from psycopg import sql
+
+    database_url = os.environ["TEST_POSTGRES_URL"]
+    monkeypatch.setenv("KNOWLEDGEOPS_DATABASE_URL", database_url)
+    tenant_id = f"pgacl_{uuid.uuid4().hex[:16]}"
+    token = storage.set_current_tenant(tenant_id)
+    try:
+        storage.save_documents(
+            ["Private PostgreSQL document"],
+            ["private.txt"],
+            np.ones((1, 384), dtype=float),
+            owner_subject="alice",
+        )
+        assert storage.load_documents(subject="bob", role="viewer")[0] == []
+        assert storage.load_documents(subject="alice", role="operator")[1] == ["private.txt"]
+        grants = storage.grant_document_permission(
+            "private.txt", "bob", "read", "alice"
+        )
+        assert {item["subject"] for item in grants} == {"alice", "bob"}
+        assert storage.load_documents(subject="bob", role="viewer")[1] == ["private.txt"]
+        assert storage.can_manage_document("private.txt", "alice", "operator")
+        assert not storage.can_manage_document("private.txt", "bob", "viewer")
+
+        workflow = {
+            "run_id": "owned-workflow",
+            "workflow": "research",
+            "status": "completed",
+            "started_at": "2026-12-27T00:00:00+00:00",
+            "completed_at": "2026-12-27T00:00:01+00:00",
+            "answer": "Private answer",
+            "sources": [],
+            "stages": [],
+            "quality": {},
+            "metrics": {},
+            "plan": {},
+        }
+        storage.save_workflow_run(workflow, "Private question", owner_subject="alice")
+        assert storage.get_workflow_run(
+            "owned-workflow", subject="bob", role="viewer"
+        ) is None
+        assert storage.get_workflow_run(
+            "owned-workflow", subject="alice", role="operator"
+        )["answer"] == "Private answer"
+    finally:
+        storage.reset_current_tenant(token)
+        with psycopg.connect(database_url) as connection:
+            connection.execute(
+                sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                    sql.Identifier(_postgres_tenant_schema(tenant_id))
+                )
+            )
