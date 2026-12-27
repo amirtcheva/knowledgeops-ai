@@ -1,0 +1,30 @@
+[
+  {
+    "id": "lost-device-response",
+    "question": "What must an employee do if a company device is lost?",
+    "relevant_sources": ["security_policy.txt"],
+    "required_facts": ["within 30 minutes", "Security Team", "manager"],
+    "forbidden_facts": ["wait until the next business day", "use an unapproved recovery service"]
+  },
+  {
+    "id": "expense-receipts",
+    "question": "When are receipts required and how soon must an expense report be submitted?",
+    "relevant_sources": ["expense_policy.txt"],
+    "required_facts": ["greater than $25", "15 calendar days"],
+    "forbidden_facts": ["within 90 days"]
+  },
+  {
+    "id": "vacation-entitlement",
+    "question": "How much annual vacation and paid sick leave do full-time employees receive?",
+    "relevant_sources": ["employee_handbook.txt"],
+    "required_facts": ["20 working days", "10 working days"],
+    "forbidden_facts": ["unlimited vacation"]
+  },
+  {
+    "id": "unanswerable-pet-leave",
+    "question": "How many paid days off are provided when an employee adopts a pet?",
+    "relevant_sources": [],
+    "required_facts": [],
+    "forbidden_facts": []
+  }
+]
