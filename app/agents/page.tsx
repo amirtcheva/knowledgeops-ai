@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
+import AuthControls from "../components/auth-controls";
 import {
   Activity, ArrowLeft, ArrowRight, Check, CheckCircle2, CircleAlert,
   BarChart3, ClipboardCheck, FileText, LoaderCircle, Play, ShieldCheck, Sparkles, Workflow, X
@@ -18,7 +19,7 @@ type Stage = {
   details: string;
 };
 type WorkflowReview = { decision: "approved" | "rejected"; note: string; reviewed_at: string; reviewer_id: string };
-type CurrentPrincipal = { tenant_id: string; subject: string; role: "admin" | "operator" | "reviewer" | "viewer" };
+type CurrentPrincipal = { tenant_id: string; subject: string; role: "admin" | "operator" | "reviewer" | "viewer"; auth_method?: string };
 type RunSummary = {
   run_id: string;
   workflow: string;
@@ -72,7 +73,7 @@ const API_KEY = process.env.NEXT_PUBLIC_API_KEY || "";
 function apiFetch(input: string, init?: RequestInit) {
   const headers = new Headers(init?.headers);
   if (API_KEY) headers.set("X-API-Key", API_KEY);
-  return fetch(input, { ...init, headers });
+  return fetch(input, { ...init, headers, credentials: "include" });
 }
 
 function duration(value: number) {
@@ -214,7 +215,7 @@ export default function AgentOperationsPage() {
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#205b43] text-white"><Workflow size={19} /></span>
             <div><div className="text-sm font-bold">KnowledgeOps <span className="text-[#205b43]">AI</span></div><div className="text-[10px] font-semibold uppercase tracking-[.14em] text-[#87938a]">Agent operations</div></div>
           </div>
-          <div className="flex items-center gap-2"><Link href="/agents/evaluations" className="inline-flex items-center gap-2 rounded-lg bg-[#edf5ef] px-3 py-2 text-xs font-semibold text-[#205b43] hover:bg-[#e2efe5]"><BarChart3 size={14} /> Evaluation lab</Link><Link href="/" className="inline-flex items-center gap-2 rounded-lg border border-[#e3e9e3] px-3 py-2 text-xs font-semibold text-[#526157] hover:bg-[#f7faf7]"><ArrowLeft size={14} /> Workspace</Link></div>
+          <div className="flex items-center gap-2"><AuthControls /><Link href="/agents/evaluations" className="inline-flex items-center gap-2 rounded-lg bg-[#edf5ef] px-3 py-2 text-xs font-semibold text-[#205b43] hover:bg-[#e2efe5]"><BarChart3 size={14} /> Evaluation lab</Link><Link href="/" className="inline-flex items-center gap-2 rounded-lg border border-[#e3e9e3] px-3 py-2 text-xs font-semibold text-[#526157] hover:bg-[#f7faf7]"><ArrowLeft size={14} /> Workspace</Link></div>
         </div>
       </header>
 
