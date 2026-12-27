@@ -23,6 +23,9 @@ services:
       KNOWLEDGEOPS_RATE_LIMIT_WINDOW_SECONDS: ${KNOWLEDGEOPS_RATE_LIMIT_WINDOW_SECONDS:-60}
       KNOWLEDGEOPS_RATE_LIMIT_BACKEND: ${KNOWLEDGEOPS_RATE_LIMIT_BACKEND:-memory}
       KNOWLEDGEOPS_REDIS_URL: ${KNOWLEDGEOPS_REDIS_URL:-redis://redis:6379/0}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-knowledgeops-ai-api}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
     ports:
       - "8000:8000"
     volumes:
@@ -36,7 +39,7 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3)"
       interval: 15s
       timeout: 5s
       retries: 10
