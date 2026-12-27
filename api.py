@@ -628,7 +628,13 @@ def list_documents(http_request: Request) -> dict[str, Any]:
     counts = Counter(sources)
     return {
         "documents": [
-            {"filename": filename, "chunk_count": count}
+            {
+                "filename": filename,
+                "chunk_count": count,
+                "can_manage": can_manage_document(
+                    filename, principal["subject"], principal["role"]
+                ),
+            }
             for filename, count in sorted(counts.items())
         ],
         "total_documents": len(counts),
