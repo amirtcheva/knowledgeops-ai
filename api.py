@@ -199,6 +199,25 @@ def configured_oidc_principals() -> dict[str, dict[str, str]]:
     return normalized
 
 
+def tenant_has_subject(tenant_id: str, subject: str) -> bool:
+    """Return whether a principal subject is explicitly configured in this tenant."""
+    api_key_match = any(
+        entry["subject"] == subject
+        for entry in configured_api_keys().get(tenant_id, [])
+    )
+    oidc_match = any(
+        entry["tenant_id"] == tenant_id and entry["subject"] == subject
+        for entry in configured_oidc_principals().values()
+    )
+    if api_key_match or oidc_match:
+        return True
+    return (
+        os.getenv("KNOWLEDGEOPS_ENVIRONMENT", "development").lower() == "development"
+        and tenant_id == "default"
+        and subject == "local-developer"
+    )
+
+
 def get_oidc_client():
     """Create an Authlib OIDC client; provider metadata and keys are fetched over HTTPS."""
     settings = oidc_settings()
@@ -709,10 +728,15 @@ def share_document(
     principal = http_request.state.principal
     if not can_manage_document(filename, principal["subject"], principal["role"]):
         raise HTTPException(status_code=403, detail="Only a document owner, writer, or tenant admin can share it.")
+    target_subject = permission_request.subject.strip()
+    if not target_subject or len(target_subject) > 128:
+        raise HTTPException(status_code=422, detail="A valid target principal subject is required.")
+    if not tenant_has_subject(http_request.state.tenant_id, target_subject):
+        raise HTTPException(status_code=422, detail="The target subject is not configured in this tenant.")
     try:
         permissions = grant_document_permission(
             filename,
-            permission_request.subject,
+            target_subject,
             permission_request.permission,
             principal["subject"],
         )
