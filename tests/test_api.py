@@ -123,3 +123,24 @@ def test_upload_rejects_path_like_filename(monkeypatch):
         )
 
     assert response.status_code == 400
+
+
+def test_ask_requires_documents(monkeypatch):
+    monkeypatch.setattr(api, "load_documents", lambda: ([], [], None))
+
+    with client(monkeypatch) as test_client:
+        response = test_client.post("/ask", json={"question": "What does the policy say?"})
+
+    assert response.status_code == 409
+
+
+def test_upload_rejects_too_many_files(monkeypatch):
+    files = [
+        ("files", (f"document-{index}.txt", b"text", "text/plain"))
+        for index in range(api.MAX_FILES_PER_REQUEST + 1)
+    ]
+
+    with client(monkeypatch) as test_client:
+        response = test_client.post("/documents", files=files)
+
+    assert response.status_code == 413
