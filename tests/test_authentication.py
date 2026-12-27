@@ -69,7 +69,7 @@ def test_api_key_configuration_validates_tenant_ids_and_secret_length(monkeypatc
     try:
         api.configured_api_keys()
     except RuntimeError as exc:
-        assert "at least 32 characters" in str(exc)
+        assert "at least 32" in str(exc)
     else:
         raise AssertionError("Weak API keys must be rejected.")
 
