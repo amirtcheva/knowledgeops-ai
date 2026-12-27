@@ -3,7 +3,7 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AuthControls from "./components/auth-controls";
 import {
-  Activity, ArrowUpRight, BookOpen, Check, ChevronDown, CircleHelp, Command,
+  Activity, ArrowUpRight, BookOpen, Check, CircleHelp, Command,
   FileText, FileUp, FolderOpen, Gauge, Layers3, LoaderCircle, MessageSquare,
   MoreHorizontal, Search, Send, ShieldCheck, Sparkles, UploadCloud, X
 } from "lucide-react";
@@ -38,10 +38,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(body?.detail || `Request failed (${response.status})`);
   }
   return response.json() as Promise<T>;
-}
-
-function initials(filename: string) {
-  return filename.split(/[._\s-]+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join("");
 }
 
 function formatScore(score?: number) {
@@ -509,7 +505,7 @@ export default function Home() {
           </div>
           <div className="mt-5 rounded-xl bg-[#f7faf7] p-4">
             <div className="text-xs font-semibold text-ink">Share with a tenant principal</div>
-            <p className="mt-1 text-[10px] leading-5 text-muted">Enter the exact subject configured for that person in the API's tenant identity mapping.</p>
+            <p className="mt-1 text-[10px] leading-5 text-muted">Enter the exact subject configured for that person in the API&apos;s tenant identity mapping.</p>
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
               <input value={accessSubject} onChange={(event) => setAccessSubject(event.target.value)} placeholder="Principal subject" className="min-w-0 flex-1 rounded-lg border border-line bg-white px-3 py-2 text-xs outline-none focus:border-forest" />
               <select value={accessLevel} onChange={(event) => setAccessLevel(event.target.value as "read" | "write")} className="rounded-lg border border-line bg-white px-3 py-2 text-xs">
