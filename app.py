@@ -1,5 +1,11 @@
 
+import os
+
 import streamlit as st
+
+if os.getenv("KNOWLEDGEOPS_ENVIRONMENT", "development").lower() != "development":
+    st.error("The legacy Streamlit interface is development-only. Use the authenticated FastAPI service.")
+    st.stop()
 
 st.set_page_config(
     page_title="Enterprise AI Knowledge Assistant",
