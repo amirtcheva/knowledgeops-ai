@@ -12,11 +12,16 @@ services:
       KNOWLEDGEOPS_RATE_LIMIT_PER_MINUTE: ${KNOWLEDGEOPS_RATE_LIMIT_PER_MINUTE:-120}
       KNOWLEDGEOPS_EXPENSIVE_RATE_LIMIT_PER_MINUTE: ${KNOWLEDGEOPS_EXPENSIVE_RATE_LIMIT_PER_MINUTE:-10}
       KNOWLEDGEOPS_RATE_LIMIT_WINDOW_SECONDS: ${KNOWLEDGEOPS_RATE_LIMIT_WINDOW_SECONDS:-60}
+      KNOWLEDGEOPS_RATE_LIMIT_BACKEND: ${KNOWLEDGEOPS_RATE_LIMIT_BACKEND:-memory}
+      KNOWLEDGEOPS_REDIS_URL: ${KNOWLEDGEOPS_REDIS_URL:-redis://redis:6379/0}
     ports:
       - "8000:8000"
     volumes:
       - knowledgeops-data:/app/data
       - fastembed-cache:/app/model-cache
+    depends_on:
+      redis:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD
@@ -27,6 +32,15 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   web:
     build:
