@@ -28,6 +28,7 @@ from storage import (
     delete_document, get_workflow_run, initialize_database,
     list_workflow_runs, load_documents, save_documents, save_workflow_run,
     get_evaluation_run, list_evaluation_runs, save_evaluation_run,
+    get_workflow_review, list_pending_workflow_reviews, save_workflow_review,
 )
 from vector_store import create_embeddings, search_documents
 
@@ -84,6 +85,11 @@ class EvaluationRequest(BaseModel):
     evaluation_type: Literal["retrieval", "answer"]
     cases: list[dict[str, Any]] = Field(min_length=1, max_length=100)
     top_k: int = Field(default=5, ge=1, le=10)
+
+
+class WorkflowReviewRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+    note: str = Field(default="", max_length=2000)
 
 
 @app.on_event("startup")
@@ -387,4 +393,39 @@ def workflow_run_detail(run_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="Workflow run is unavailable.") from exc
     if run is None:
         raise HTTPException(status_code=404, detail="Workflow run not found.")
+    run["review"] = get_workflow_review(run_id)
     return run
+
+
+@app.get("/workflows/reviews/pending")
+def pending_workflow_reviews(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    """List quality-flagged workflow runs that still need a human decision."""
+    try:
+        runs = list_pending_workflow_reviews(limit=limit, offset=offset)
+        return {"runs": runs, "limit": limit, "offset": offset}
+    except Exception as exc:
+        logger.exception("Pending workflow review lookup failed")
+        raise HTTPException(status_code=503, detail="Pending reviews are unavailable.") from exc
+
+
+@app.post("/workflows/runs/{run_id}/review")
+def decide_workflow_review(run_id: str, request: WorkflowReviewRequest) -> dict[str, Any]:
+    """Record one final human decision for a workflow run flagged for review."""
+    run = get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Workflow run not found.")
+    if run["status"] != "needs_review":
+        raise HTTPException(status_code=409, detail="This workflow run does not require a review decision.")
+    try:
+        review = save_workflow_review(run_id, request.decision, request.note)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Workflow review decision could not be saved")
+        raise HTTPException(status_code=503, detail="Review decision could not be saved.") from exc
+    return {"run_id": run_id, "review": review}

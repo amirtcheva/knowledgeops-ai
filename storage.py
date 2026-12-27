@@ -1,6 +1,7 @@
 import sqlite3
 import json
 import numpy as np
+from datetime import datetime, timezone
 
 DB_PATH = "knowledge_base.db"
 
@@ -59,6 +60,19 @@ def initialize_database():
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_evaluation_runs_created_at
             ON evaluation_runs(created_at DESC)
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS workflow_reviews (
+                run_id TEXT PRIMARY KEY,
+                decision TEXT NOT NULL CHECK(decision IN ('approved', 'rejected')),
+                note TEXT NOT NULL DEFAULT '',
+                reviewed_at TEXT NOT NULL,
+                FOREIGN KEY(run_id) REFERENCES workflow_runs(run_id)
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_workflow_reviews_reviewed_at
+            ON workflow_reviews(reviewed_at DESC)
         """)
 
 
@@ -303,3 +317,70 @@ def get_evaluation_run(run_id):
         "metrics": json.loads(row["metrics_json"]),
         "report": json.loads(row["report_json"]),
     }
+
+
+
+def list_pending_workflow_reviews(limit=20, offset=0):
+    """Return workflow runs blocked by quality review and not yet decided."""
+    initialize_database()
+    with _connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT r.run_id, r.workflow, r.question, r.status, r.started_at,
+                   r.completed_at, r.quality_json, r.metrics_json
+            FROM workflow_runs AS r
+            LEFT JOIN workflow_reviews AS v ON v.run_id = r.run_id
+            WHERE r.status = 'needs_review' AND v.run_id IS NULL
+            ORDER BY r.created_at DESC, r.rowid DESC
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset)
+        ).fetchall()
+    return [
+        {
+            "run_id": row["run_id"],
+            "workflow": row["workflow"],
+            "question": row["question"],
+            "status": row["status"],
+            "started_at": row["started_at"],
+            "completed_at": row["completed_at"],
+            "quality": json.loads(row["quality_json"]),
+            "metrics": json.loads(row["metrics_json"]),
+        }
+        for row in rows
+    ]
+
+
+def get_workflow_review(run_id):
+    """Return the final human review decision for a run, if one exists."""
+    initialize_database()
+    with _connect() as connection:
+        row = connection.execute(
+            "SELECT run_id, decision, note, reviewed_at FROM workflow_reviews WHERE run_id = ?",
+            (run_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def save_workflow_review(run_id, decision, note="", reviewed_at=None):
+    """Record one final human decision for a run awaiting quality review."""
+    initialize_database()
+    with _connect() as connection:
+        run = connection.execute(
+            "SELECT status FROM workflow_runs WHERE run_id = ?", (run_id,)
+        ).fetchone()
+        if run is None:
+            raise LookupError("Workflow run not found.")
+        if run["status"] != "needs_review":
+            raise ValueError("Only workflow runs marked needs_review can be decided.")
+        try:
+            connection.execute(
+                """
+                INSERT INTO workflow_reviews (run_id, decision, note, reviewed_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (run_id, decision, note, reviewed_at or datetime.now(timezone.utc).isoformat())
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("This workflow run already has a review decision.") from exc
+    return get_workflow_review(run_id)
