@@ -18,6 +18,7 @@ type Stage = {
   details: string;
 };
 type WorkflowReview = { decision: "approved" | "rejected"; note: string; reviewed_at: string; reviewer_id: string };
+type CurrentPrincipal = { tenant_id: string; subject: string; role: "admin" | "operator" | "reviewer" | "viewer" };
 type RunSummary = {
   run_id: string;
   workflow: string;
@@ -89,32 +90,44 @@ export default function AgentOperationsPage() {
   const [pendingReviews, setPendingReviews] = useState<RunSummary[]>([]);
   const [reviewNote, setReviewNote] = useState("");
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [principal, setPrincipal] = useState<CurrentPrincipal | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      apiFetch(`${API_BASE}/workflows/runs?limit=20`),
-      apiFetch(`${API_BASE}/workflows/reviews/pending?limit=20`)
-    ])
-      .then(async ([historyResponse, reviewResponse]) => {
-        if (!historyResponse.ok || !reviewResponse.ok) throw new Error("Could not load workflow history.");
-        return Promise.all([historyResponse.json(), reviewResponse.json()]);
-      })
-      .then(([historyData, reviewData]: [{ runs: RunSummary[] }, { runs: RunSummary[] }]) => {
+    async function loadWorkspace() {
+      try {
+        const [identityResponse, historyResponse] = await Promise.all([
+          apiFetch(`${API_BASE}/auth/me`),
+          apiFetch(`${API_BASE}/workflows/runs?limit=20`)
+        ]);
+        if (!identityResponse.ok || !historyResponse.ok) {
+          throw new Error("Could not load the authenticated workspace.");
+        }
+        const [identity, historyData] = await Promise.all([
+          identityResponse.json() as Promise<CurrentPrincipal>,
+          historyResponse.json() as Promise<{ runs: RunSummary[] }>
+        ]);
+        let reviewData: { runs: RunSummary[] } = { runs: [] };
+        if (identity.role === "reviewer" || identity.role === "admin") {
+          const reviewResponse = await apiFetch(`${API_BASE}/workflows/reviews/pending?limit=20`);
+          if (!reviewResponse.ok) throw new Error("Could not load pending reviews.");
+          reviewData = await reviewResponse.json() as { runs: RunSummary[] };
+        }
         if (!cancelled) {
+          setPrincipal(identity);
           setHistory(historyData.runs);
           setPendingReviews(reviewData.runs);
         }
-      })
-      .catch(() => {
+      } catch {
         if (!cancelled) {
           setHistory([]);
           setPendingReviews([]);
         }
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setHistoryLoading(false);
-      });
+      }
+    }
+    void loadWorkspace();
     return () => { cancelled = true; };
   }, []);
 
@@ -210,6 +223,7 @@ export default function AgentOperationsPage() {
           <div className="mb-2 flex items-center gap-2 text-[11px] font-bold uppercase tracking-[.16em] text-[#276348]"><Activity size={14} /> Workflow control plane</div>
           <h1 className="text-3xl font-bold tracking-[-.04em] sm:text-4xl">Agent operations</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-[#718076]">Run an evidence-grounded research workflow and inspect each stage, its supporting passages, and citation quality checks.</p>
+          {principal && <p className="mt-2 text-[10px] text-[#87938a]">Signed in as {principal.subject} · {principal.role}</p>}
         </div>
 
         <section className="mb-5 rounded-2xl border border-[#e2e9e2] bg-white p-5 shadow-sm">
@@ -278,7 +292,7 @@ export default function AgentOperationsPage() {
                 <div className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold ${run.review.decision === "approved" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{run.review.decision === "approved" ? <Check size={12} /> : <X size={12} />}{run.review.decision === "approved" ? "Approved" : "Rejected"}</div>
                 {run.review.note && <p className="mt-2 text-[11px] leading-5 text-[#647168]">{run.review.note}</p>}
                 <p className="mt-2 text-[10px] text-[#87938a]">Reviewed by {run.review.reviewer_id} · Recorded {new Date(run.review.reviewed_at).toLocaleString()}</p>
-              </div> : <>
+              </div> : principal?.role !== "reviewer" && principal?.role !== "admin" ? <p className="mt-2 text-[10px] leading-5 text-amber-800">A reviewer or admin principal must record this decision. Your current role is {principal?.role || "not available"}.</p> : <>
                 <p className="mt-1 text-[10px] leading-5 text-amber-800">The automated citation check flagged this run. Inspect the answer and evidence before recording a decision.</p>
                 <textarea value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} maxLength={2000} rows={3} placeholder="Optional review note..." className="mt-3 w-full rounded-lg border border-amber-200 bg-white p-2.5 text-xs outline-none focus:border-amber-400" />
                 <div className="mt-2 grid grid-cols-2 gap-2">
