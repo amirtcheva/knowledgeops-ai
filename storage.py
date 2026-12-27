@@ -79,8 +79,9 @@ def _connect():
             connection.execute(
                 sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(schema))
             )
+            connection.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
             connection.execute(
-                sql.SQL("SET search_path TO {}").format(sql.Identifier(schema))
+                sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema))
             )
         except Exception:
             connection.close()
@@ -105,6 +106,18 @@ def initialize_database():
                 embedding TEXT NOT NULL
             )
         """)
+        if _uses_postgres():
+            connection.execute(
+                "ALTER TABLE documents ADD COLUMN IF NOT EXISTS embedding_vector vector(384)"
+            )
+            connection.execute(
+                "UPDATE documents SET embedding_vector = embedding::vector(384) "
+                "WHERE embedding_vector IS NULL AND embedding IS NOT NULL"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_documents_embedding_vector "
+                "ON documents USING hnsw (embedding_vector vector_cosine_ops)"
+            )
         connection.execute("""
             CREATE TABLE IF NOT EXISTS workflow_runs (
                 run_id TEXT PRIMARY KEY,
@@ -225,23 +238,34 @@ def save_documents(documents, sources, embeddings):
             )
 
         for document, source, embedding in zip(documents, sources, embeddings):
-            connection.execute(
-                """
-                INSERT INTO documents (source, content, embedding)
-                SELECT ?, ?, ?
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM documents
-                    WHERE source = ? AND content = ?
+            serialized_embedding = json.dumps(embedding.tolist())
+            if _uses_postgres():
+                connection.execute(
+                    """
+                    INSERT INTO documents (source, content, embedding, embedding_vector)
+                    SELECT ?, ?, ?, ?::vector
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM documents
+                        WHERE source = ? AND content = ?
+                    )
+                    """,
+                    (
+                        source, document, serialized_embedding, serialized_embedding,
+                        source, document,
+                    )
                 )
-                """,
-                (
-                    source,
-                    document,
-                    json.dumps(embedding.tolist()),
-                    source,
-                    document
+            else:
+                connection.execute(
+                    """
+                    INSERT INTO documents (source, content, embedding)
+                    SELECT ?, ?, ?
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM documents
+                        WHERE source = ? AND content = ?
+                    )
+                    """,
+                    (source, document, serialized_embedding, source, document),
                 )
-            )
 
 
 def load_documents():
@@ -267,6 +291,36 @@ def load_documents():
         embeddings = np.empty((0, 0))
 
     return documents, sources, embeddings
+
+
+def search_similar_documents(query_embedding, top_k=3, threshold=0.25):
+    """Search PostgreSQL using native pgvector cosine distance."""
+    if not _uses_postgres():
+        raise RuntimeError("Native vector search requires the PostgreSQL backend.")
+    initialize_database()
+    vector_value = json.dumps(np.asarray(query_embedding, dtype=float).tolist())
+    with _connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, source, content,
+                   1 - (embedding_vector <=> ?::vector) AS score
+            FROM documents
+            WHERE embedding_vector IS NOT NULL
+              AND 1 - (embedding_vector <=> ?::vector) >= ?
+            ORDER BY embedding_vector <=> ?::vector
+            LIMIT ?
+            """,
+            (vector_value, vector_value, threshold, vector_value, top_k),
+        ).fetchall()
+    return [
+        {
+            "text": row["content"],
+            "source": row["source"],
+            "score": float(row["score"]),
+            "index": int(row["id"]),
+        }
+        for row in rows
+    ]
 
 
 def delete_document(source):
