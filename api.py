@@ -44,8 +44,17 @@ TENANT_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")
 PUBLIC_PATHS = {"/health", "/docs", "/openapi.json", "/redoc"}
 
 
-def configured_api_keys() -> dict[str, str]:
-    """Load tenant-to-key mappings from the environment without logging secrets."""
+ALLOWED_ROLES = {"admin", "operator", "reviewer", "viewer"}
+ROLE_PERMISSIONS = {
+    "viewer": {"read"},
+    "operator": {"read", "operate"},
+    "reviewer": {"read", "review"},
+    "admin": {"read", "operate", "review"},
+}
+
+
+def configured_api_keys() -> dict[str, list[dict[str, str]]]:
+    """Load tenant-scoped principals; legacy tenant keys remain admin service keys."""
     raw = os.getenv("KNOWLEDGEOPS_API_KEYS", "").strip()
     if not raw:
         return {}
@@ -55,19 +64,66 @@ def configured_api_keys() -> dict[str, str]:
         raise RuntimeError("KNOWLEDGEOPS_API_KEYS must contain a valid JSON object.") from exc
     if not isinstance(values, dict) or not values:
         raise RuntimeError("KNOWLEDGEOPS_API_KEYS must be a non-empty JSON object.")
+
+    normalized: dict[str, list[dict[str, str]]] = {}
     seen_keys = set()
-    for tenant_id, api_key in values.items():
+    for tenant_id, configured in values.items():
         if not isinstance(tenant_id, str) or not TENANT_ID_PATTERN.fullmatch(tenant_id):
             raise RuntimeError("API key tenant identifiers must be valid slugs.")
-        if not isinstance(api_key, str) or len(api_key) < 32:
-            raise RuntimeError("Each API key must contain at least 32 characters.")
-        if api_key in seen_keys:
-            raise RuntimeError("Each tenant must use a unique API key.")
-        seen_keys.add(api_key)
-    return values
+        if isinstance(configured, str):
+            entries = [{"key": configured, "subject": tenant_id + "-service", "role": "admin"}]
+        elif isinstance(configured, dict):
+            entries = [configured]
+        elif isinstance(configured, list) and configured:
+            entries = configured
+        else:
+            raise RuntimeError("Each tenant must map to a key or a non-empty list of principals.")
+
+        normalized[tenant_id] = []
+        seen_subjects = set()
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise RuntimeError("Each principal must be an object with key, subject, and role.")
+            api_key = entry.get("key")
+            subject = entry.get("subject")
+            role = entry.get("role")
+            if not isinstance(api_key, str) or len(api_key) < 32:
+                raise RuntimeError("Each API key must contain at least 32 characters.")
+            if not isinstance(subject, str) or not subject.strip() or len(subject) > 128:
+                raise RuntimeError("Each principal needs a non-empty subject of at most 128 characters.")
+            if role not in ALLOWED_ROLES:
+                raise RuntimeError("Principal roles must be admin, operator, reviewer, or viewer.")
+            if api_key in seen_keys:
+                raise RuntimeError("Each principal must use a unique API key.")
+            if subject in seen_subjects:
+                raise RuntimeError("Principal subjects must be unique within each tenant.")
+            seen_keys.add(api_key)
+            seen_subjects.add(subject)
+            normalized[tenant_id].append({
+                "key": api_key,
+                "subject": subject,
+                "role": role,
+            })
+    return normalized
 
 
-def validate_auth_configuration() -> dict[str, str]:
+def required_permission(request: Request) -> str:
+    """Resolve the minimum permission required by an API operation."""
+    path = request.url.path
+    method = request.method.upper()
+    if path == "/workflows/reviews/pending":
+        return "review"
+    if method == "POST" and re.fullmatch(r"/workflows/runs/[^/]+/review", path):
+        return "review"
+    if (
+        (method == "POST" and path in {"/documents", "/workflows/research", "/evaluations/run"})
+        or (method == "DELETE" and path.startswith("/documents/"))
+    ):
+        return "operate"
+    return "read"
+
+
+def validate_auth_configuration() -> dict[str, list[dict[str, str]]]:
     keys = configured_api_keys()
     environment = os.getenv("KNOWLEDGEOPS_ENVIRONMENT", "development").lower()
     if not keys and environment != "development":
@@ -115,23 +171,38 @@ async def authenticate_tenant(request: Request, call_next):
         )
 
     tenant_id = "default"
+    principal = {"subject": "local-developer", "role": "admin"}
     if keys:
         presented_key = request.headers.get("X-API-Key", "")
-        tenant_id = next(
+        matched = next(
             (
-                candidate
-                for candidate, configured_key in keys.items()
-                if presented_key and secrets.compare_digest(presented_key.encode("utf-8"), configured_key.encode("utf-8"))
+                (candidate, entry)
+                for candidate, entries in keys.items()
+                for entry in entries
+                if presented_key and secrets.compare_digest(
+                    presented_key.encode("utf-8"), entry["key"].encode("utf-8")
+                )
             ),
             None,
         )
-        if tenant_id is None:
+        if matched is None:
             return JSONResponse(
                 status_code=401,
                 content={"detail": "A valid X-API-Key header is required."},
                 headers={"WWW-Authenticate": "ApiKey"},
             )
+        tenant_id, entry = matched
+        principal = {"subject": entry["subject"], "role": entry["role"]}
 
+    permission = required_permission(request)
+    if permission not in ROLE_PERMISSIONS[principal["role"]]:
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "Your API principal does not have permission for this operation."},
+        )
+
+    request.state.tenant_id = tenant_id
+    request.state.principal = principal
     token = storage.set_current_tenant(tenant_id)
     try:
         return await call_next(request)
@@ -500,15 +571,24 @@ def pending_workflow_reviews(
 
 
 @app.post("/workflows/runs/{run_id}/review")
-def decide_workflow_review(run_id: str, request: WorkflowReviewRequest) -> dict[str, Any]:
-    """Record one final human decision for a workflow run flagged for review."""
+def decide_workflow_review(
+    run_id: str,
+    review_request: WorkflowReviewRequest,
+    http_request: Request,
+) -> dict[str, Any]:
+    """Record a final human decision attributed to the authenticated principal."""
     run = get_workflow_run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Workflow run not found.")
     if run["status"] != "needs_review":
         raise HTTPException(status_code=409, detail="This workflow run does not require a review decision.")
     try:
-        review = save_workflow_review(run_id, request.decision, request.note)
+        review = save_workflow_review(
+            run_id,
+            review_request.decision,
+            review_request.note,
+            reviewer_id=http_request.state.principal["subject"],
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
