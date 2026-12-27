@@ -63,7 +63,8 @@ The browser frontend can send a local development key using \`NEXT_PUBLIC_API_KE
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/health` | Health check |
+| GET | `/health` | Public health check |
+| GET | `/auth/me` | Return the authenticated tenant, principal subject, and role |
 | GET | `/documents` | List indexed documents and chunk counts |
 | POST | `/documents` | Upload PDF/TXT files and index their chunks |
 | DELETE | `/documents/{filename}` | Delete a document |
