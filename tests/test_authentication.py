@@ -213,3 +213,109 @@ def test_principal_configuration_rejects_unknown_roles_and_duplicate_subjects(mo
         assert "subjects must be unique" in str(exc)
     else:
         raise AssertionError("Duplicate subjects must be rejected.")
+
+
+
+def _configure_oidc(monkeypatch):
+    issuer = "https://identity.example.com"
+    monkeypatch.setenv("KNOWLEDGEOPS_ENVIRONMENT", "production")
+    monkeypatch.delenv("KNOWLEDGEOPS_API_KEYS", raising=False)
+    monkeypatch.setenv("KNOWLEDGEOPS_OIDC_DISCOVERY_URL", issuer + "/.well-known/openid-configuration")
+    monkeypatch.setenv("KNOWLEDGEOPS_OIDC_CLIENT_ID", "knowledgeops-client")
+    monkeypatch.setenv("KNOWLEDGEOPS_OIDC_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("KNOWLEDGEOPS_OIDC_REDIRECT_URI", "https://api.example.com/auth/callback")
+    monkeypatch.setenv("KNOWLEDGEOPS_SESSION_SECRET", "s" * 48)
+    monkeypatch.setenv("KNOWLEDGEOPS_WEB_ORIGIN", "https://app.example.com")
+    monkeypatch.setenv(
+        "KNOWLEDGEOPS_OIDC_PRINCIPALS",
+        json.dumps({
+            issuer + "|subject-123": {
+                "tenant_id": "tenant-sso",
+                "subject": "alice",
+                "role": "operator",
+            }
+        }),
+    )
+    return issuer
+
+
+def test_oidc_configuration_can_replace_api_keys_in_production(monkeypatch):
+    _configure_oidc(monkeypatch)
+    assert api.validate_auth_configuration() == {}
+    assert api.configured_oidc_principals()["https://identity.example.com|subject-123"] == {
+        "tenant_id": "tenant-sso", "subject": "alice", "role": "operator"
+    }
+
+
+def test_oidc_requires_session_secret_and_identity_mapping(monkeypatch):
+    _configure_oidc(monkeypatch)
+    monkeypatch.delenv("KNOWLEDGEOPS_SESSION_SECRET")
+    try:
+        api.validate_auth_configuration()
+    except RuntimeError as exc:
+        assert "KNOWLEDGEOPS_SESSION_SECRET" in str(exc)
+    else:
+        raise AssertionError("OIDC must require a signing secret.")
+
+    monkeypatch.setenv("KNOWLEDGEOPS_SESSION_SECRET", "s" * 48)
+    monkeypatch.delenv("KNOWLEDGEOPS_OIDC_PRINCIPALS")
+    try:
+        api.validate_auth_configuration()
+    except RuntimeError as exc:
+        assert "KNOWLEDGEOPS_OIDC_PRINCIPALS" in str(exc)
+    else:
+        raise AssertionError("OIDC must require an explicit principal mapping.")
+
+
+def test_oidc_callback_maps_verified_identity_to_tenant_session(monkeypatch):
+    issuer = _configure_oidc(monkeypatch)
+
+    class FakeOIDCClient:
+        async def authorize_access_token(self, request):
+            return {"userinfo": {"sub": "subject-123"}}
+
+        async def load_server_metadata(self):
+            return {"issuer": issuer}
+
+    monkeypatch.setattr(api, "get_oidc_client", lambda: FakeOIDCClient())
+    with TestClient(api.app) as client:
+        callback = client.get("/auth/callback", follow_redirects=False)
+        identity = client.get("/auth/me")
+
+    assert callback.status_code == 303
+    assert callback.headers["location"] == "https://app.example.com"
+    assert identity.status_code == 200
+    assert identity.json() == {
+        "tenant_id": "tenant-sso",
+        "subject": "alice",
+        "role": "operator",
+        "auth_method": "oidc",
+    }
+
+
+def test_oidc_rejects_unmapped_identity(monkeypatch):
+    issuer = _configure_oidc(monkeypatch)
+
+    class FakeOIDCClient:
+        async def authorize_access_token(self, request):
+            return {"userinfo": {"sub": "unknown-subject"}}
+
+        async def load_server_metadata(self):
+            return {"issuer": issuer}
+
+    monkeypatch.setattr(api, "get_oidc_client", lambda: FakeOIDCClient())
+    with TestClient(api.app) as client:
+        callback = client.get("/auth/callback")
+
+    assert callback.status_code == 403
+
+
+def test_oidc_login_is_not_exposed_when_provider_is_unconfigured(monkeypatch):
+    monkeypatch.delenv("KNOWLEDGEOPS_OIDC_DISCOVERY_URL", raising=False)
+    monkeypatch.delenv("KNOWLEDGEOPS_OIDC_CLIENT_ID", raising=False)
+    monkeypatch.delenv("KNOWLEDGEOPS_OIDC_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("KNOWLEDGEOPS_OIDC_REDIRECT_URI", raising=False)
+    monkeypatch.setenv("KNOWLEDGEOPS_ENVIRONMENT", "development")
+    with TestClient(api.app) as client:
+        response = client.get("/auth/login")
+    assert response.status_code == 404
