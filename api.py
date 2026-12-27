@@ -20,7 +20,10 @@ from pydantic import BaseModel, Field
 from document_processor import chunk_text, extract_text
 from agent_workflows import run_research_workflow
 from rag import generate_answer, generate_answer_stream
-from storage import (\n    delete_document, get_workflow_run, initialize_database,\n    list_workflow_runs, load_documents, save_documents, save_workflow_run,\n)
+from storage import (
+    delete_document, get_workflow_run, initialize_database,
+    list_workflow_runs, load_documents, save_documents, save_workflow_run,
+)
 from vector_store import create_embeddings, search_documents
 
 logger = logging.getLogger(__name__)
