@@ -1,4 +1,5 @@
 import sqlite3
+import hashlib
 import json
 import os
 import re
@@ -42,6 +43,12 @@ def _uses_postgres():
     return _database_url().startswith(("postgresql://", "postgres://"))
 
 
+def _postgres_tenant_schema(tenant_id):
+    """Map arbitrary valid tenant slugs to short, stable PostgreSQL schema names."""
+    digest = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()[:32]
+    return f"ko_{digest}"
+
+
 class _PostgresConnection:
     """Small compatibility adapter for the existing qmark-based storage queries."""
 
@@ -66,7 +73,7 @@ def _connect():
         from psycopg import sql
 
         tenant_id = _CURRENT_TENANT.get()
-        schema = f"knowledgeops_{tenant_id}"
+        schema = _postgres_tenant_schema(tenant_id)
         connection = psycopg.connect(_database_url(), row_factory=dict_row)
         try:
             connection.execute(
