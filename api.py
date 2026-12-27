@@ -35,6 +35,8 @@ from storage import (
     list_workflow_runs, load_documents, save_documents, save_workflow_run,
     get_evaluation_run, list_evaluation_runs, save_evaluation_run,
     get_workflow_review, list_pending_workflow_reviews, save_workflow_review,
+    can_manage_document, document_exists, get_document_permissions,
+    grant_document_permission, revoke_document_permission,
 )
 from vector_store import create_embeddings, search_documents
 from rate_limit import create_rate_limiter, rate_limit_settings
@@ -128,7 +130,10 @@ def required_permission(request: Request) -> str:
     if method == "POST" and re.fullmatch(r"/workflows/runs/[^/]+/review", path):
         return "review"
     if (
-        (method == "POST" and path in {"/documents", "/workflows/research", "/evaluations/run"})
+        (method == "POST" and (
+            path in {"/documents", "/workflows/research", "/evaluations/run"}
+            or re.fullmatch(r"/documents/[^/]+/permissions", path)
+        ))
         or (method == "DELETE" and path.startswith("/documents/"))
     ):
         return "operate"
@@ -461,6 +466,11 @@ class SearchRequest(BaseModel):
     top_k: int = Field(default=4, ge=1, le=10)
 
 
+class DocumentPermissionRequest(BaseModel):
+    subject: str = Field(min_length=1, max_length=128)
+    permission: Literal["read", "write"]
+
+
 class ConversationMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=4000)
@@ -592,8 +602,9 @@ def audit_events(
 
 
 @app.get("/documents")
-def list_documents() -> dict[str, Any]:
-    _, sources, _ = load_documents()
+def list_documents(http_request: Request) -> dict[str, Any]:
+    principal = http_request.state.principal
+    _, sources, _ = load_documents(subject=principal["subject"], role=principal["role"])
     counts = Counter(sources)
     return {
         "documents": [
@@ -606,7 +617,10 @@ def list_documents() -> dict[str, Any]:
 
 
 @app.post("/documents")
-async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+async def upload_documents(
+    files: list[UploadFile] = File(...),
+    http_request: Request = None,
+) -> dict[str, Any]:
     if len(files) > MAX_FILES_PER_REQUEST:
         raise HTTPException(
             status_code=413,
@@ -661,7 +675,10 @@ async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, Any
 
     try:
         embeddings = create_embeddings(chunks)
-        save_documents(chunks, sources, embeddings)
+        save_documents(
+            chunks, sources, embeddings,
+            owner_subject=http_request.state.principal["subject"],
+        )
     except Exception as exc:
         logger.exception("Document indexing failed")
         raise HTTPException(status_code=503, detail="Document indexing failed.") from exc
@@ -673,15 +690,69 @@ async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, Any
     }
 
 
+@app.get("/documents/{filename}/permissions")
+def document_permissions(filename: str, http_request: Request) -> dict[str, Any]:
+    principal = http_request.state.principal
+    if not can_manage_document(filename, principal["subject"], principal["role"]):
+        raise HTTPException(status_code=403, detail="You cannot manage access to this document.")
+    if not document_exists(filename):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return {"filename": filename, "permissions": get_document_permissions(filename)}
+
+
+@app.post("/documents/{filename}/permissions")
+def share_document(
+    filename: str,
+    permission_request: DocumentPermissionRequest,
+    http_request: Request,
+) -> dict[str, Any]:
+    principal = http_request.state.principal
+    if not can_manage_document(filename, principal["subject"], principal["role"]):
+        raise HTTPException(status_code=403, detail="Only a document owner, writer, or tenant admin can share it.")
+    try:
+        permissions = grant_document_permission(
+            filename,
+            permission_request.subject,
+            permission_request.permission,
+            principal["subject"],
+        )
+        return {"filename": filename, "permissions": permissions}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Document not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.delete("/documents/{filename}/permissions/{subject}")
+def unshare_document(filename: str, subject: str, http_request: Request) -> dict[str, Any]:
+    principal = http_request.state.principal
+    if not can_manage_document(filename, principal["subject"], principal["role"]):
+        raise HTTPException(status_code=403, detail="Only a document owner, writer, or tenant admin can change access.")
+    if not document_exists(filename):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return {
+        "filename": filename,
+        "permissions": revoke_document_permission(filename, subject),
+    }
+
+
 @app.delete("/documents/{filename}")
-def remove_document(filename: str) -> dict[str, str]:
+def remove_document(filename: str, http_request: Request) -> dict[str, str]:
+    principal = http_request.state.principal
+    if not document_exists(filename):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    if not can_manage_document(filename, principal["subject"], principal["role"]):
+        raise HTTPException(status_code=403, detail="Only a document owner, writer, or tenant admin can delete it.")
     delete_document(filename)
     return {"message": f"Deleted document: {filename}"}
 
 
 @app.post("/search")
-def search(request: SearchRequest) -> dict[str, Any]:
-    documents, sources, embeddings = load_documents()
+def search(request: SearchRequest, http_request: Request) -> dict[str, Any]:
+    principal = http_request.state.principal
+    documents, sources, embeddings = load_documents(
+        subject=principal["subject"], role=principal["role"]
+    )
     if not documents:
         return {"results": []}
     try:
@@ -699,8 +770,11 @@ def search(request: SearchRequest) -> dict[str, Any]:
 
 
 @app.post("/ask")
-def ask(request: AskRequest) -> dict[str, Any]:
-    documents, sources, embeddings = load_documents()
+def ask(request: AskRequest, http_request: Request) -> dict[str, Any]:
+    principal = http_request.state.principal
+    documents, sources, embeddings = load_documents(
+        subject=principal["subject"], role=principal["role"]
+    )
     if not documents:
         raise HTTPException(status_code=409, detail="Upload documents before asking questions.")
     try:
@@ -723,9 +797,12 @@ def ask(request: AskRequest) -> dict[str, Any]:
 
 
 @app.post("/ask/stream")
-def ask_stream(request: AskRequest) -> StreamingResponse:
-    """Stream a grounded answer as server-sent JSON events."""
-    documents, sources, embeddings = load_documents()
+def ask_stream(request: AskRequest, http_request: Request) -> StreamingResponse:
+    """Stream a grounded answer using only documents visible to this principal."""
+    principal = http_request.state.principal
+    documents, sources, embeddings = load_documents(
+        subject=principal["subject"], role=principal["role"]
+    )
     if not documents:
         raise HTTPException(status_code=409, detail="Upload documents before asking questions.")
 
@@ -762,14 +839,17 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
 
 
 @app.post("/evaluations/run")
-def run_evaluation(request: EvaluationRequest) -> dict[str, Any]:
-    """Run and persist a curated retrieval or answer-quality evaluation."""
+def run_evaluation(request: EvaluationRequest, http_request: Request) -> dict[str, Any]:
+    """Run and persist an evaluation over only this principal's visible documents."""
+    principal = http_request.state.principal
     started_at = datetime.now(timezone.utc).isoformat()
     try:
         if request.evaluation_type == "grounding":
             report = evaluate_grounding(request.cases)
         else:
-            documents, sources, embeddings = load_documents()
+            documents, sources, embeddings = load_documents(
+                subject=principal["subject"], role=principal["role"]
+            )
             if not documents:
                 raise HTTPException(status_code=409, detail="Upload documents before running an evaluation.")
             if request.evaluation_type == "retrieval":
@@ -791,7 +871,7 @@ def run_evaluation(request: EvaluationRequest) -> dict[str, Any]:
             "dataset_size": report["dataset_size"],
             "top_k": request.top_k,
             "report": report,
-        })
+        }, owner_subject=principal["subject"])
         return {
             "run_id": run_id,
             "started_at": started_at,
@@ -810,12 +890,17 @@ def run_evaluation(request: EvaluationRequest) -> dict[str, Any]:
 
 @app.get("/evaluations/runs")
 def evaluation_runs(
+    http_request: Request,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
     """List recent evaluation summaries, newest first."""
     try:
-        runs = list_evaluation_runs(limit=limit, offset=offset)
+        principal = http_request.state.principal
+        runs = list_evaluation_runs(
+            limit=limit, offset=offset,
+            subject=principal["subject"], role=principal["role"],
+        )
         return {"runs": runs, "limit": limit, "offset": offset}
     except Exception as exc:
         logger.exception("Evaluation history lookup failed")
@@ -823,10 +908,13 @@ def evaluation_runs(
 
 
 @app.get("/evaluations/runs/{run_id}")
-def evaluation_run_detail(run_id: str) -> dict[str, Any]:
-    """Return the complete saved evaluation report."""
+def evaluation_run_detail(run_id: str, http_request: Request) -> dict[str, Any]:
+    """Return the complete saved evaluation report when owned by this principal."""
     try:
-        run = get_evaluation_run(run_id)
+        principal = http_request.state.principal
+        run = get_evaluation_run(
+            run_id, subject=principal["subject"], role=principal["role"]
+        )
     except Exception as exc:
         logger.exception("Evaluation run lookup failed")
         raise HTTPException(status_code=503, detail="Evaluation run is unavailable.") from exc
@@ -836,9 +924,14 @@ def evaluation_run_detail(run_id: str) -> dict[str, Any]:
 
 
 @app.post("/workflows/research")
-def research_workflow(request: ResearchWorkflowRequest) -> dict[str, Any]:
-    """Run retrieval, grounded synthesis, and citation quality review."""
-    documents, sources, embeddings = load_documents()
+def research_workflow(
+    request: ResearchWorkflowRequest, http_request: Request
+) -> dict[str, Any]:
+    """Run research over documents visible to the authenticated principal."""
+    principal = http_request.state.principal
+    documents, sources, embeddings = load_documents(
+        subject=principal["subject"], role=principal["role"]
+    )
     if not documents:
         raise HTTPException(status_code=409, detail="Upload documents before starting a workflow.")
 
@@ -855,7 +948,7 @@ def research_workflow(request: ResearchWorkflowRequest) -> dict[str, Any]:
             top_k=request.top_k,
             conversation_history=history,
         )
-        save_workflow_run(result, request.question)
+        save_workflow_run(result, request.question, owner_subject=principal["subject"])
         return result
     except Exception as exc:
         logger.exception("Research workflow failed")
@@ -864,12 +957,17 @@ def research_workflow(request: ResearchWorkflowRequest) -> dict[str, Any]:
 
 @app.get("/workflows/runs")
 def workflow_runs(
+    http_request: Request,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
     """List recent workflow runs, newest first."""
     try:
-        runs = list_workflow_runs(limit=limit, offset=offset)
+        principal = http_request.state.principal
+        runs = list_workflow_runs(
+            limit=limit, offset=offset,
+            subject=principal["subject"], role=principal["role"],
+        )
         return {"runs": runs, "limit": limit, "offset": offset}
     except Exception as exc:
         logger.exception("Workflow history lookup failed")
