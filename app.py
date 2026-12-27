@@ -446,7 +446,8 @@ if question:
                 answer = generate_answer(
                     question,
                     results,
-                    st.session_state.messages[:-1]
+                    st.session_state.messages[:-1],
+                    api_key=st.secrets.get("GROQ_API_KEY") if "GROQ_API_KEY" in st.secrets else None
                 )
 
             st.session_state.messages.append({
