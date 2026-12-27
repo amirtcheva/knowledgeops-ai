@@ -7,18 +7,17 @@ from __future__ import annotations
 
 import io
 import os
-import json
 import logging
 from collections import Counter
 from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from document_processor import chunk_text, extract_text
-from rag import generate_answer, generate_answer_stream
+from agent_workflows import run_research_workflow
+from rag import generate_answer
 from storage import delete_document, initialize_database, load_documents, save_documents
 from vector_store import create_embeddings, search_documents
 
@@ -65,6 +64,10 @@ class AskRequest(BaseModel):
     conversation_history: list[ConversationMessage] = Field(
         default_factory=list, max_length=12
     )
+
+
+class ResearchWorkflowRequest(AskRequest):
+    top_k: int = Field(default=4, ge=1, le=10)
 
 
 @app.on_event("startup")
@@ -208,43 +211,26 @@ def ask(request: AskRequest) -> dict[str, Any]:
     return {"answer": answer, "sources": results}
 
 
-@app.post("/ask/stream")
-def ask_stream(request: AskRequest) -> StreamingResponse:
-    """Stream grounded answer tokens as server-sent events."""
+@app.post("/workflows/research")
+def research_workflow(request: ResearchWorkflowRequest) -> dict[str, Any]:
+    """Run retrieval, grounded synthesis, and citation quality review."""
     documents, sources, embeddings = load_documents()
     if not documents:
-        raise HTTPException(status_code=409, detail="Upload documents before asking questions.")
-
-    try:
-        results = search_documents(
-            request.question, documents, embeddings, sources=sources, top_k=4
-        )
-    except Exception as exc:
-        logger.exception("Streaming answer retrieval failed")
-        raise HTTPException(status_code=503, detail="Answer retrieval failed.") from exc
+        raise HTTPException(status_code=409, detail="Upload documents before starting a workflow.")
 
     history = [
         message.model_dump() if hasattr(message, "model_dump") else message.dict()
         for message in request.conversation_history
     ]
-
-    def events():
-        if not results:
-            yield f"data: {json.dumps({'event': 'token', 'token': 'I cannot find sufficient evidence in the uploaded documents.'})}\n\n"
-        else:
-            try:
-                for token in generate_answer_stream(request.question, results, history):
-                    if token:
-                        yield f"data: {json.dumps({'event': 'token', 'token': token})}\n\n"
-            except Exception:
-                logger.exception("Streaming answer generation failed")
-                yield f"data: {json.dumps({'event': 'error', 'message': 'Answer generation failed.'})}\n\n"
-                return
-
-        yield f"data: {json.dumps({'event': 'done', 'sources': results})}\n\n"
-
-    return StreamingResponse(
-        events(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    try:
+        return run_research_workflow(
+            request.question,
+            documents,
+            sources,
+            embeddings,
+            top_k=request.top_k,
+            conversation_history=history,
+        )
+    except Exception as exc:
+        logger.exception("Research workflow failed")
+        raise HTTPException(status_code=503, detail="Research workflow failed.") from exc
