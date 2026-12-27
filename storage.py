@@ -1,5 +1,6 @@
 import sqlite3
 import json
+import os
 import re
 from contextvars import ContextVar
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from datetime import datetime, timezone
 
-DB_PATH = "knowledge_base.db"
+DB_PATH = os.getenv("KNOWLEDGEOPS_DB_PATH", "knowledge_base.db")
 _CURRENT_TENANT = ContextVar("knowledgeops_tenant_id", default="default")
 _TENANT_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")
 
