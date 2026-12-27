@@ -1,4 +1,3 @@
-
 import sqlite3
 import json
 import numpy as np
@@ -6,8 +5,15 @@ import numpy as np
 DB_PATH = "knowledge_base.db"
 
 
+def _connect():
+    connection = sqlite3.connect(DB_PATH, timeout=30)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout = 30000")
+    return connection
+
+
 def initialize_database():
-    with sqlite3.connect(DB_PATH) as connection:
+    with _connect() as connection:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS documents (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -16,26 +22,40 @@ def initialize_database():
                 embedding TEXT NOT NULL
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS workflow_runs (
+                run_id TEXT PRIMARY KEY,
+                workflow TEXT NOT NULL,
+                question TEXT NOT NULL,
+                status TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                completed_at TEXT NOT NULL,
+                answer TEXT NOT NULL,
+                sources_json TEXT NOT NULL,
+                stages_json TEXT NOT NULL,
+                quality_json TEXT NOT NULL,
+                metrics_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_workflow_runs_created_at
+            ON workflow_runs(created_at DESC)
+        """)
 
 
 def save_documents(documents, sources, embeddings):
     """Save documents while preserving other uploaded files."""
-
     initialize_database()
 
-    with sqlite3.connect(DB_PATH) as connection:
-
-        # Replace existing versions of files with the same filename.
+    with _connect() as connection:
         for source in dict.fromkeys(sources):
             connection.execute(
                 "DELETE FROM documents WHERE source = ?",
                 (source,)
             )
 
-        # Insert chunks, avoiding duplicates within the upload.
-        for document, source, embedding in zip(
-            documents, sources, embeddings
-        ):
+        for document, source, embedding in zip(documents, sources, embeddings):
             connection.execute(
                 """
                 INSERT INTO documents (source, content, embedding)
@@ -58,7 +78,7 @@ def save_documents(documents, sources, embeddings):
 def load_documents():
     initialize_database()
 
-    with sqlite3.connect(DB_PATH) as connection:
+    with _connect() as connection:
         rows = connection.execute(
             """
             SELECT source, content, embedding
@@ -67,12 +87,12 @@ def load_documents():
             """
         ).fetchall()
 
-    sources = [row[0] for row in rows]
-    documents = [row[1] for row in rows]
+    sources = [row["source"] for row in rows]
+    documents = [row["content"] for row in rows]
 
     if rows:
         embeddings = np.array([
-            json.loads(row[2]) for row in rows
+            json.loads(row["embedding"]) for row in rows
         ])
     else:
         embeddings = np.empty((0, 0))
@@ -82,11 +102,106 @@ def load_documents():
 
 def delete_document(source):
     """Delete all chunks belonging to one document."""
-
     initialize_database()
 
-    with sqlite3.connect(DB_PATH) as connection:
+    with _connect() as connection:
         connection.execute(
             "DELETE FROM documents WHERE source = ?",
             (source,)
         )
+
+
+def save_workflow_run(run, question):
+    """Persist a complete workflow execution and its inspectable trace."""
+    initialize_database()
+    with _connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO workflow_runs (
+                run_id, workflow, question, status, started_at, completed_at,
+                answer, sources_json, stages_json, quality_json, metrics_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(run_id) DO UPDATE SET
+                workflow = excluded.workflow,
+                question = excluded.question,
+                status = excluded.status,
+                started_at = excluded.started_at,
+                completed_at = excluded.completed_at,
+                answer = excluded.answer,
+                sources_json = excluded.sources_json,
+                stages_json = excluded.stages_json,
+                quality_json = excluded.quality_json,
+                metrics_json = excluded.metrics_json
+            """,
+            (
+                run["run_id"],
+                run["workflow"],
+                question,
+                run["status"],
+                run["started_at"],
+                run["completed_at"],
+                run["answer"],
+                json.dumps(run.get("sources", [])),
+                json.dumps(run.get("stages", [])),
+                json.dumps(run.get("quality", {})),
+                json.dumps(run.get("metrics", {})),
+            )
+        )
+
+
+def _workflow_run_from_row(row):
+    return {
+        "run_id": row["run_id"],
+        "workflow": row["workflow"],
+        "question": row["question"],
+        "status": row["status"],
+        "started_at": row["started_at"],
+        "completed_at": row["completed_at"],
+        "answer": row["answer"],
+        "sources": json.loads(row["sources_json"]),
+        "stages": json.loads(row["stages_json"]),
+        "quality": json.loads(row["quality_json"]),
+        "metrics": json.loads(row["metrics_json"]),
+    }
+
+
+def list_workflow_runs(limit=20, offset=0):
+    """Return newest workflow runs first, with bounded pagination at the API."""
+    initialize_database()
+    with _connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT run_id, workflow, question, status, started_at, completed_at,
+                   quality_json, metrics_json
+            FROM workflow_runs
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset)
+        ).fetchall()
+
+    return [
+        {
+            "run_id": row["run_id"],
+            "workflow": row["workflow"],
+            "question": row["question"],
+            "status": row["status"],
+            "started_at": row["started_at"],
+            "completed_at": row["completed_at"],
+            "quality": json.loads(row["quality_json"]),
+            "metrics": json.loads(row["metrics_json"]),
+        }
+        for row in rows
+    ]
+
+
+def get_workflow_run(run_id):
+    """Return one complete workflow execution, or None when it does not exist."""
+    initialize_database()
+    with _connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM workflow_runs WHERE run_id = ?",
+            (run_id,)
+        ).fetchone()
+
+    return _workflow_run_from_row(row) if row else None
