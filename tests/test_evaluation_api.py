@@ -43,7 +43,7 @@ def test_answer_evaluation_endpoint_returns_report(monkeypatch):
     }
     monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["policy.pdf"], object()))
     monkeypatch.setattr(api, "evaluate_answers", lambda *args, **kwargs: expected)
-    with api.TestClient(api.app) as client:
+    with TestClient(api.app) as client:
         response = client.post("/evaluations/run", json={
             "evaluation_type": "answer",
             "cases": [{
@@ -60,7 +60,7 @@ def test_answer_evaluation_endpoint_returns_report(monkeypatch):
 
 def test_evaluation_requires_indexed_documents(monkeypatch):
     monkeypatch.setattr(api, "load_documents", lambda: ([], [], None))
-    with api.TestClient(api.app) as client:
+    with TestClient(api.app) as client:
         response = client.post("/evaluations/run", json={
             "evaluation_type": "retrieval",
             "cases": [{"question": "What is required?", "relevant_sources": ["policy.pdf"]}],
@@ -72,7 +72,7 @@ def test_evaluation_requires_indexed_documents(monkeypatch):
 def test_evaluation_rejects_invalid_dataset(monkeypatch):
     monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["policy.pdf"], object()))
     monkeypatch.setattr(api, "evaluate_retrieval", lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("Invalid case.")))
-    with api.TestClient(api.app) as client:
+    with TestClient(api.app) as client:
         response = client.post("/evaluations/run", json={
             "evaluation_type": "retrieval",
             "cases": [{"question": "", "relevant_sources": []}],
@@ -82,7 +82,7 @@ def test_evaluation_rejects_invalid_dataset(monkeypatch):
 
 
 def test_evaluation_validates_type_and_dataset_size():
-    with api.TestClient(api.app) as client:
+    with TestClient(api.app) as client:
         invalid_type = client.post("/evaluations/run", json={
             "evaluation_type": "judge",
             "cases": [{"question": "A", "relevant_sources": []}],
