@@ -36,6 +36,7 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 | DELETE | `/documents/{filename}` | Delete a document |
 | POST | `/search` | Semantic search |
 | POST | `/ask` | Retrieve evidence and generate a grounded answer |
+| POST | `/workflows/research` | Run retrieval, grounded synthesis, and citation quality review |
 
 ## Security status
 
@@ -45,6 +46,6 @@ This is an early local-development API. It does **not** yet implement authentica
 
 1. Extract and expose the existing knowledge engine through a stable API.
 2. Build the React + TypeScript application.
-3. Add agent orchestration, workflow observability, and human approvals.
+3. Expand the research workflow with persisted run history, richer agent orchestration, and human approvals.
 4. Move persistence to PostgreSQL/pgvector and introduce authentication, authorization, and tenant isolation.
 5. Add evaluation, tracing, and deployment automation.
