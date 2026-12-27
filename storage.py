@@ -107,6 +107,16 @@ def initialize_database():
                 embedding TEXT NOT NULL
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS document_permissions (
+                source TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                permission TEXT NOT NULL CHECK(permission IN ('owner', 'read', 'write')),
+                granted_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY(source, subject)
+            )
+        """)
         if _uses_postgres():
             vector_column_exists = connection.execute(
                 "SELECT 1 FROM information_schema.columns "
@@ -139,6 +149,7 @@ def initialize_database():
                 quality_json TEXT NOT NULL,
                 metrics_json TEXT NOT NULL,
                 plan_json TEXT NOT NULL DEFAULT '{}',
+                owner_subject TEXT NOT NULL DEFAULT 'legacy',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """.replace("DEFAULT CURRENT_TIMESTAMP", f"DEFAULT {created_at_default}"))
@@ -158,6 +169,10 @@ def initialize_database():
             connection.execute(
                 "ALTER TABLE workflow_runs ADD COLUMN plan_json TEXT NOT NULL DEFAULT '{}'"
             )
+        if "owner_subject" not in workflow_columns:
+            connection.execute(
+                "ALTER TABLE workflow_runs ADD COLUMN owner_subject TEXT NOT NULL DEFAULT 'legacy'"
+            )
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_workflow_runs_created_at
             ON workflow_runs(created_at DESC)
@@ -173,9 +188,26 @@ def initialize_database():
                 top_k INTEGER NOT NULL,
                 report_json TEXT NOT NULL,
                 metrics_json TEXT NOT NULL,
+                owner_subject TEXT NOT NULL DEFAULT 'legacy',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """.replace("DEFAULT CURRENT_TIMESTAMP", f"DEFAULT {created_at_default}"))
+        if _uses_postgres():
+            evaluation_columns = {
+                row["column_name"] for row in connection.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = ?",
+                    ("evaluation_runs",),
+                )
+            }
+        else:
+            evaluation_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(evaluation_runs)")
+            }
+        if "owner_subject" not in evaluation_columns:
+            connection.execute(
+                "ALTER TABLE evaluation_runs ADD COLUMN owner_subject TEXT NOT NULL DEFAULT 'legacy'"
+            )
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_evaluation_runs_created_at
             ON evaluation_runs(created_at DESC)
@@ -233,16 +265,15 @@ def initialize_database():
         """)
 
 
-def save_documents(documents, sources, embeddings):
-    """Save documents while preserving other uploaded files."""
+def save_documents(documents, sources, embeddings, owner_subject=None):
+    """Save document chunks and optionally assign a private owner."""
     initialize_database()
 
     with _connect() as connection:
-        for source in dict.fromkeys(sources):
-            connection.execute(
-                "DELETE FROM documents WHERE source = ?",
-                (source,)
-            )
+        unique_sources = list(dict.fromkeys(sources))
+        for source in unique_sources:
+            connection.execute("DELETE FROM documents WHERE source = ?", (source,))
+            connection.execute("DELETE FROM document_permissions WHERE source = ?", (source,))
 
         for document, source, embedding in zip(documents, sources, embeddings):
             serialized_embedding = json.dumps(embedding.tolist())
@@ -259,7 +290,7 @@ def save_documents(documents, sources, embeddings):
                     (
                         source, document, serialized_embedding, serialized_embedding,
                         source, document,
-                    )
+                    ),
                 )
             else:
                 connection.execute(
@@ -274,18 +305,45 @@ def save_documents(documents, sources, embeddings):
                     (source, document, serialized_embedding, source, document),
                 )
 
+        if owner_subject:
+            created_at = datetime.now(timezone.utc).isoformat()
+            for source in unique_sources:
+                connection.execute(
+                    """
+                    INSERT INTO document_permissions
+                    (source, subject, permission, granted_by, created_at)
+                    VALUES (?, ?, 'owner', ?, ?)
+                    """,
+                    (source, owner_subject, owner_subject, created_at),
+                )
 
-def load_documents():
+
+def load_documents(subject=None, role=None):
+    """Load only documents visible to the authenticated principal when supplied."""
     initialize_database()
 
+    query = """
+        SELECT d.source, d.content, d.embedding
+        FROM documents AS d
+    """
+    parameters = ()
+    if subject is not None and role != "admin":
+        query += """
+            WHERE NOT EXISTS (
+                SELECT 1 FROM document_permissions AS p WHERE p.source = d.source
+            )
+            OR EXISTS (
+                SELECT 1 FROM document_permissions AS p
+                WHERE p.source = d.source
+                  AND p.subject = ?
+                  AND p.permission IN ('owner', 'read', 'write')
+            )
+        """
+        parameters = (subject,)
+    query += " ORDER BY d.id"
+
     with _connect() as connection:
-        rows = connection.execute(
-            """
-            SELECT source, content, embedding
-            FROM documents
-            ORDER BY id
-            """
-        ).fetchall()
+        rows = connection.execute(query, parameters).fetchall()
 
     sources = [row["source"] for row in rows]
     documents = [row["content"] for row in rows]
@@ -330,27 +388,107 @@ def search_similar_documents(query_embedding, top_k=3, threshold=0.25):
     ]
 
 
-def delete_document(source):
-    """Delete all chunks belonging to one document."""
+def document_exists(source):
     initialize_database()
+    with _connect() as connection:
+        row = connection.execute(
+            "SELECT 1 FROM documents WHERE source = ? LIMIT 1", (source,)
+        ).fetchone()
+    return row is not None
 
+
+def get_document_permissions(source):
+    """Return explicit principal grants for a document."""
+    initialize_database()
+    with _connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT subject, permission, granted_by, created_at
+            FROM document_permissions
+            WHERE source = ?
+            ORDER BY subject
+            """,
+            (source,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def can_manage_document(source, subject, role=None):
+    """Owners, writers, and tenant admins may manage document access."""
+    if role == "admin":
+        return document_exists(source)
+    permissions = get_document_permissions(source)
+    return any(
+        item["subject"] == subject and item["permission"] in {"owner", "write"}
+        for item in permissions
+    )
+
+
+def grant_document_permission(source, subject, permission, granted_by):
+    """Grant read/write access without allowing an owner grant to be downgraded."""
+    if permission not in {"read", "write"}:
+        raise ValueError("Document permission must be read or write.")
+    initialize_database()
+    with _connect() as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM documents WHERE source = ? LIMIT 1", (source,)
+        ).fetchone()
+        if exists is None:
+            raise LookupError("Document not found.")
+        connection.execute(
+            """
+            INSERT INTO document_permissions
+                (source, subject, permission, granted_by, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(source, subject) DO UPDATE SET
+                permission = CASE
+                    WHEN document_permissions.permission = 'owner' THEN 'owner'
+                    ELSE excluded.permission
+                END,
+                granted_by = excluded.granted_by,
+                created_at = excluded.created_at
+            """,
+            (
+                source, subject, permission, granted_by,
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+    return get_document_permissions(source)
+
+
+def revoke_document_permission(source, subject):
+    """Revoke a shared grant; document ownership cannot be revoked."""
+    initialize_database()
     with _connect() as connection:
         connection.execute(
-            "DELETE FROM documents WHERE source = ?",
-            (source,)
+            """
+            DELETE FROM document_permissions
+            WHERE source = ? AND subject = ? AND permission != 'owner'
+            """,
+            (source, subject),
         )
+    return get_document_permissions(source)
 
 
-def save_workflow_run(run, question):
-    """Persist a complete workflow execution and its inspectable trace."""
+def delete_document(source):
+    """Delete document chunks and their access grants."""
+    initialize_database()
+    with _connect() as connection:
+        connection.execute("DELETE FROM documents WHERE source = ?", (source,))
+        connection.execute("DELETE FROM document_permissions WHERE source = ?", (source,))
+
+
+def save_workflow_run(run, question, owner_subject="legacy"):
+    """Persist a complete workflow execution and its owning principal."""
     initialize_database()
     with _connect() as connection:
         connection.execute(
             """
             INSERT INTO workflow_runs (
                 run_id, workflow, question, status, started_at, completed_at,
-                answer, sources_json, stages_json, quality_json, metrics_json, plan_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                answer, sources_json, stages_json, quality_json, metrics_json,
+                plan_json, owner_subject
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(run_id) DO UPDATE SET
                 workflow = excluded.workflow,
                 question = excluded.question,
@@ -362,21 +500,17 @@ def save_workflow_run(run, question):
                 stages_json = excluded.stages_json,
                 quality_json = excluded.quality_json,
                 metrics_json = excluded.metrics_json,
-                plan_json = excluded.plan_json
+                plan_json = excluded.plan_json,
+                owner_subject = excluded.owner_subject
             """,
             (
-                run["run_id"],
-                run["workflow"],
-                question,
-                run["status"],
-                run["started_at"],
-                run["completed_at"],
-                run["answer"],
+                run["run_id"], run["workflow"], question, run["status"],
+                run["started_at"], run["completed_at"], run["answer"],
                 json.dumps(run.get("sources", [])),
                 json.dumps(run.get("stages", [])),
                 json.dumps(run.get("quality", {})),
                 json.dumps(run.get("metrics", {})),
-                json.dumps(run.get("plan", {})),
+                json.dumps(run.get("plan", {})), owner_subject,
             )
         )
 
@@ -398,20 +532,22 @@ def _workflow_run_from_row(row):
     }
 
 
-def list_workflow_runs(limit=20, offset=0):
-    """Return newest workflow runs first, with bounded pagination at the API."""
+def list_workflow_runs(limit=20, offset=0, subject=None, role=None):
+    """Return workflow runs visible to the requesting principal."""
     initialize_database()
+    query = """
+        SELECT run_id, workflow, question, status, started_at, completed_at,
+               quality_json, metrics_json
+        FROM workflow_runs
+    """
+    parameters = []
+    if subject is not None and role != "admin":
+        query += " WHERE owner_subject IN ('legacy', ?)"
+        parameters.append(subject)
+    query += " ORDER BY created_at DESC, run_id DESC LIMIT ? OFFSET ?"
+    parameters.extend([limit, offset])
     with _connect() as connection:
-        rows = connection.execute(
-            """
-            SELECT run_id, workflow, question, status, started_at, completed_at,
-                   quality_json, metrics_json
-            FROM workflow_runs
-            ORDER BY created_at DESC, run_id DESC
-            LIMIT ? OFFSET ?
-            """,
-            (limit, offset)
-        ).fetchall()
+        rows = connection.execute(query, tuple(parameters)).fetchall()
 
     return [
         {
@@ -428,58 +564,62 @@ def list_workflow_runs(limit=20, offset=0):
     ]
 
 
-def get_workflow_run(run_id):
-    """Return one complete workflow execution, or None when it does not exist."""
+def get_workflow_run(run_id, subject=None, role=None):
+    """Return one workflow run only when visible to the requesting principal."""
     initialize_database()
     with _connect() as connection:
         row = connection.execute(
-            "SELECT * FROM workflow_runs WHERE run_id = ?",
-            (run_id,)
+            "SELECT * FROM workflow_runs WHERE run_id = ?", (run_id,)
         ).fetchone()
+    if row is None:
+        return None
+    if (
+        subject is not None
+        and role != "admin"
+        and row["owner_subject"] not in {"legacy", subject}
+        and not (role == "reviewer" and row["status"] == "needs_review")
+    ):
+        return None
+    return _workflow_run_from_row(row)
 
-    return _workflow_run_from_row(row) if row else None
 
 
-
-def save_evaluation_run(run):
-    """Persist a completed evaluation and its complete diagnostic report."""
+def save_evaluation_run(run, owner_subject="legacy"):
+    """Persist a completed evaluation and its owning principal."""
     initialize_database()
     with _connect() as connection:
         connection.execute(
             """
             INSERT INTO evaluation_runs (
                 run_id, evaluation_type, status, started_at, completed_at,
-                dataset_size, top_k, report_json, metrics_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                dataset_size, top_k, report_json, metrics_json, owner_subject
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                run["run_id"],
-                run["evaluation_type"],
-                run.get("status", "completed"),
-                run["started_at"],
-                run["completed_at"],
-                run["dataset_size"],
-                run["top_k"],
-                json.dumps(run["report"]),
-                json.dumps(run["report"].get("metrics", {})),
+                run["run_id"], run["evaluation_type"], run.get("status", "completed"),
+                run["started_at"], run["completed_at"], run["dataset_size"],
+                run["top_k"], json.dumps(run["report"]),
+                json.dumps(run["report"].get("metrics", {})), owner_subject,
             )
         )
 
 
-def list_evaluation_runs(limit=20, offset=0):
-    """Return compact evaluation summaries, newest first."""
+def list_evaluation_runs(limit=20, offset=0, subject=None, role=None):
+    """Return evaluation summaries visible to the requesting principal."""
     initialize_database()
+    query = """
+        SELECT run_id, evaluation_type, status, started_at, completed_at,
+               dataset_size, top_k, metrics_json
+        FROM evaluation_runs
+    """
+    parameters = []
+    if subject is not None and role != "admin":
+        query += " WHERE owner_subject IN ('legacy', ?)"
+        parameters.append(subject)
+    query += " ORDER BY created_at DESC, run_id DESC LIMIT ? OFFSET ?"
+    parameters.extend([limit, offset])
     with _connect() as connection:
-        rows = connection.execute(
-            """
-            SELECT run_id, evaluation_type, status, started_at, completed_at,
-                   dataset_size, top_k, metrics_json
-            FROM evaluation_runs
-            ORDER BY created_at DESC, run_id DESC
-            LIMIT ? OFFSET ?
-            """,
-            (limit, offset)
-        ).fetchall()
+        rows = connection.execute(query, tuple(parameters)).fetchall()
 
     return [
         {
@@ -496,16 +636,17 @@ def list_evaluation_runs(limit=20, offset=0):
     ]
 
 
-def get_evaluation_run(run_id):
-    """Return a saved evaluation and full report, or None."""
+def get_evaluation_run(run_id, subject=None, role=None):
+    """Return a saved evaluation only when visible to the requesting principal."""
     initialize_database()
     with _connect() as connection:
         row = connection.execute(
-            "SELECT * FROM evaluation_runs WHERE run_id = ?",
-            (run_id,)
+            "SELECT * FROM evaluation_runs WHERE run_id = ?", (run_id,)
         ).fetchone()
 
     if row is None:
+        return None
+    if subject is not None and role != "admin" and row["owner_subject"] not in {"legacy", subject}:
         return None
     return {
         "run_id": row["run_id"],

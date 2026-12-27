@@ -17,9 +17,10 @@ def test_health(monkeypatch):
 
 
 def test_list_documents_returns_chunk_counts(monkeypatch):
+    monkeypatch.setattr(api, "can_manage_document", lambda *args: False)
     monkeypatch.setattr(
         api, "load_documents",
-        lambda: (["one", "two", "three"], ["guide.pdf", "guide.pdf", "notes.txt"], None),
+        lambda *args, **kwargs: (["one", "two", "three"], ["guide.pdf", "guide.pdf", "notes.txt"], None),
     )
 
     with client(monkeypatch) as test_client:
@@ -28,8 +29,8 @@ def test_list_documents_returns_chunk_counts(monkeypatch):
     assert response.status_code == 200
     assert response.json() == {
         "documents": [
-            {"filename": "guide.pdf", "chunk_count": 2},
-            {"filename": "notes.txt", "chunk_count": 1},
+            {"filename": "guide.pdf", "chunk_count": 2, "can_manage": False},
+            {"filename": "notes.txt", "chunk_count": 1, "can_manage": False},
         ],
         "total_documents": 2,
         "total_chunks": 3,
@@ -38,7 +39,7 @@ def test_list_documents_returns_chunk_counts(monkeypatch):
 
 def test_search_returns_ranked_results(monkeypatch):
     expected = [{"source": "guide.pdf", "text": "Useful passage", "score": 0.9}]
-    monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["guide.pdf"], object()))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: (["chunk"], ["guide.pdf"], object()))
     monkeypatch.setattr(api, "search_documents", lambda *args, **kwargs: expected)
 
     with client(monkeypatch) as test_client:
@@ -72,7 +73,7 @@ def test_ask_rejects_system_role_in_history(monkeypatch):
 
 def test_ask_uses_retrieved_evidence_and_safe_history(monkeypatch):
     evidence = [{"source": "policy.txt", "text": "Use MFA.", "score": 0.95}]
-    monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["policy.txt"], object()))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: (["chunk"], ["policy.txt"], object()))
     monkeypatch.setattr(api, "search_documents", lambda *args, **kwargs: evidence)
 
     captured = {}
@@ -126,7 +127,7 @@ def test_upload_rejects_path_like_filename(monkeypatch):
 
 
 def test_ask_requires_documents(monkeypatch):
-    monkeypatch.setattr(api, "load_documents", lambda: ([], [], None))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: ([], [], None))
 
     with client(monkeypatch) as test_client:
         response = test_client.post("/ask", json={"question": "What does the policy say?"})
@@ -148,7 +149,7 @@ def test_upload_rejects_too_many_files(monkeypatch):
 
 def test_streaming_ask_emits_tokens_and_sources(monkeypatch):
     evidence = [{"source": "policy.txt", "text": "Use MFA.", "score": 0.95}]
-    monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["policy.txt"], object()))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: (["chunk"], ["policy.txt"], object()))
     monkeypatch.setattr(api, "search_documents", lambda *args, **kwargs: evidence)
     monkeypatch.setattr(
         api, "generate_answer_stream",
@@ -170,7 +171,7 @@ def test_streaming_ask_emits_tokens_and_sources(monkeypatch):
 
 
 def test_streaming_ask_requires_documents(monkeypatch):
-    monkeypatch.setattr(api, "load_documents", lambda: ([], [], None))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: ([], [], None))
 
     with client(monkeypatch) as test_client:
         response = test_client.post(

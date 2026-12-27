@@ -11,7 +11,7 @@ def test_retrieval_evaluation_endpoint_returns_report(monkeypatch):
         "evaluation_scope": "retrieval_only",
         "notes": [],
     }
-    monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["policy.pdf"], object()))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: (["chunk"], ["policy.pdf"], object()))
     captured = {}
 
     def fake_evaluate(cases, documents, sources, embeddings, top_k):
@@ -41,7 +41,7 @@ def test_answer_evaluation_endpoint_returns_report(monkeypatch):
         "evaluation_scope": "deterministic_answer_quality_proxy",
         "notes": ["Phrase matching is not semantic evaluation."],
     }
-    monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["policy.pdf"], object()))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: (["chunk"], ["policy.pdf"], object()))
     monkeypatch.setattr(api, "evaluate_answers", lambda *args, **kwargs: expected)
     with TestClient(api.app) as client:
         response = client.post("/evaluations/run", json={
@@ -59,7 +59,7 @@ def test_answer_evaluation_endpoint_returns_report(monkeypatch):
 
 
 def test_evaluation_requires_indexed_documents(monkeypatch):
-    monkeypatch.setattr(api, "load_documents", lambda: ([], [], None))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: ([], [], None))
     with TestClient(api.app) as client:
         response = client.post("/evaluations/run", json={
             "evaluation_type": "retrieval",
@@ -70,7 +70,7 @@ def test_evaluation_requires_indexed_documents(monkeypatch):
 
 
 def test_evaluation_rejects_invalid_dataset(monkeypatch):
-    monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["policy.pdf"], object()))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: (["chunk"], ["policy.pdf"], object()))
     monkeypatch.setattr(api, "evaluate_retrieval", lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("Invalid case.")))
     with TestClient(api.app) as client:
         response = client.post("/evaluations/run", json={
@@ -111,7 +111,7 @@ def test_grounding_evaluation_endpoint_does_not_require_indexed_documents(monkey
     )
     monkeypatch.setattr(api, "evaluate_grounding", lambda cases: expected)
     saved = {}
-    monkeypatch.setattr(api, "save_evaluation_run", lambda run: saved.update(run))
+    monkeypatch.setattr(api, "save_evaluation_run", lambda run, **kwargs: saved.update(run))
 
     with TestClient(api.app) as client:
         response = client.post("/evaluations/run", json={

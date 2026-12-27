@@ -40,7 +40,9 @@ def test_api_key_authentication_and_document_tenant_isolation(tmp_path, monkeypa
     assert missing_identity.status_code == 401
     assert invalid_key.status_code == 401
     assert tenant_a.status_code == 200
-    assert tenant_a.json()["documents"] == [{"filename": "private.txt", "chunk_count": 1}]
+    assert tenant_a.json()["documents"] == [
+        {"filename": "private.txt", "chunk_count": 1, "can_manage": True}
+    ]
     assert tenant_b.status_code == 200
     assert tenant_b.json()["documents"] == []
     assert tenant_b.json()["total_chunks"] == 0

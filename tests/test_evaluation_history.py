@@ -64,9 +64,9 @@ def test_evaluation_endpoint_persists_report(monkeypatch):
     }
     saved = {}
     monkeypatch.setattr(api, "initialize_database", lambda: None)
-    monkeypatch.setattr(api, "load_documents", lambda: (["chunk"], ["policy.pdf"], object()))
+    monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: (["chunk"], ["policy.pdf"], object()))
     monkeypatch.setattr(api, "evaluate_retrieval", lambda *args, **kwargs: expected)
-    monkeypatch.setattr(api, "save_evaluation_run", lambda run: saved.update(run))
+    monkeypatch.setattr(api, "save_evaluation_run", lambda run, **kwargs: saved.update(run))
 
     from fastapi.testclient import TestClient
     with TestClient(api.app) as client:
@@ -87,8 +87,8 @@ def test_evaluation_history_endpoints(monkeypatch):
     summary = [{"run_id": "eval-123", "evaluation_type": "retrieval", "metrics": {}}]
     detail = {**sample_evaluation(), "metrics": sample_evaluation()["report"]["metrics"]}
     monkeypatch.setattr(api, "initialize_database", lambda: None)
-    monkeypatch.setattr(api, "list_evaluation_runs", lambda limit, offset: summary)
-    monkeypatch.setattr(api, "get_evaluation_run", lambda run_id: detail if run_id == "eval-123" else None)
+    monkeypatch.setattr(api, "list_evaluation_runs", lambda limit, offset, **kwargs: summary)
+    monkeypatch.setattr(api, "get_evaluation_run", lambda run_id, **kwargs: detail if run_id == "eval-123" else None)
 
     from fastapi.testclient import TestClient
     with TestClient(api.app) as client:

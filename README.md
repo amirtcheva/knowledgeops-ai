@@ -4,9 +4,11 @@ An AI-powered knowledge operations platform evolving from a document RAG assista
 
 ## Current architecture
 
-- **Knowledge engine:** Python document extraction, chunking, embeddings, semantic retrieval, and grounded answer generation.
-- **Persistence:** tenant-isolated SQLite database files by default, with an optional PostgreSQL backend that creates a separate schema per tenant.
-- **API:** FastAPI endpoints for health, document ingestion, document listing/deletion, semantic search, and Q&A.
+- **Knowledge engine:** Python document extraction, FastEmbed embeddings, semantic retrieval, and grounded answer generation.
+- **AI orchestration:** model-planned multi-query research, bounded adaptive retrieval, citation review, human review gates, and curated retrieval/answer/grounding evaluations.
+- **Retrieval infrastructure:** SQLite for local development; PostgreSQL with tenant schemas and native pgvector HNSW similarity search for hosted deployments.
+- **API and authorization:** FastAPI with tenant isolation, OIDC sessions, service API keys, principal roles, document-level grants, request IDs, audit events, and Redis-backed distributed rate limiting.
+- **Web workspace:** Next.js and React interface for document management, grounded Q&A, Agent Operations, evaluation history, and SSO.
 - **Legacy UI:** Streamlit remains available for local development only; it exits when `KNOWLEDGEOPS_ENVIRONMENT` is not `development`.
 
 ## Run locally
@@ -43,6 +45,21 @@ Set `GROQ_API_KEY` in your shell before starting Compose to use hosted answer ge
 
 Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your frontend runs somewhere other than the local defaults.
 
+### Document-level permissions and principal-owned runs
+
+New uploads are private to the authenticated uploader by default. The uploader is recorded as the document owner. Owners and tenant admins can grant another principal `read` or `write` access and revoke shared grants. Tenant admins can always access and manage every document in their tenant. A writer can read and manage grants for a document but cannot change its owner. Document deletion is limited to the owner, a writer, or a tenant admin.
+
+Document visibility is enforced by the API before listing, semantic search, Q&A, streaming answers, research workflows, and retrieval/answer evaluations. Workflow and evaluation history is scoped to the principal that created it, with tenant admins able to inspect all runs. Existing documents and historical runs created before this migration are marked as legacy and remain tenant-shared for backwards compatibility; admins can review and re-upload documents to establish explicit ownership.
+
+Document access API:
+
+- `GET /documents/{filename}/permissions` — list grants (owner, writer, or admin).
+- `POST /documents/{filename}/permissions` with `{"subject":"bob","permission":"read"}` — grant `read` or `write`.
+- `DELETE /documents/{filename}/permissions/{subject}` — revoke a non-owner grant.
+- `DELETE /documents/{filename}` — delete a document if the caller is its owner, writer, or tenant admin.
+
+Principal IDs are the stable `subject` values from API-key or OIDC principal configuration. This is an application-level ACL within a tenant schema, not a replacement for database isolation, encryption at rest, or a centralized identity lifecycle. Review grants when disabling a principal; automated identity deprovisioning is not yet implemented.
+
 ### OpenID Connect sign-in
 
 The API supports an optional OIDC authorization-code flow for browser users. Configure the provider's HTTPS discovery URL, client ID/secret, exact callback URL, a random session signing secret (at least 32 characters), and an explicit allowlist mapping each verified `issuer|subject` pair to a tenant, stable application subject, and role. The API validates the OIDC response through Authlib, maps only allowlisted identities, and stores only the mapped principal in an HttpOnly, signed session cookie; access and ID tokens are not stored in the application session.
@@ -61,7 +78,7 @@ KNOWLEDGEOPS_OIDC_PRINCIPALS={"https://identity.example.com|provider-subject":{"
 
 Start sign-in at `GET /auth/login`; the provider must register the exact callback URI. `GET /auth/me` returns the mapped principal and authentication method. `GET /auth/logout` clears the local session; it does not claim provider-wide single logout. Configure `CORS_ORIGINS` to the exact frontend origin. In production the session cookie is Secure and HttpOnly. If the frontend and API are on different sites, configure HTTPS and `KNOWLEDGEOPS_SESSION_SAME_SITE=none`; keep the API CORS allowlist narrow.
 
-API keys remain available for service-to-service callers and backward compatibility. OIDC is an opt-in browser sign-in path, not an automatic identity-provider provisioning system: users must be explicitly mapped before they can access a tenant. Per-document ACLs and deployment-specific identity-provider configuration remain separate tasks.
+API keys remain available for service-to-service callers and backward compatibility. OIDC is an opt-in browser sign-in path, not an automatic identity-provider provisioning system: users must be explicitly mapped before they can access a tenant. Document-level grants are enforced for newly uploaded content and principal-owned workflow/evaluation history. Existing records remain tenant-shared for backwards compatibility until an administrator reassigns or re-uploads them. Identity-provider tenant mappings and production deployment secrets must be configured for each deployment.
 
 ### API authentication, roles, and tenant isolation
 
