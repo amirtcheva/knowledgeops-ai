@@ -17,9 +17,10 @@ def test_health(monkeypatch):
 
 
 def test_list_documents_returns_chunk_counts(monkeypatch):
+    monkeypatch.setattr(api, "can_manage_document", lambda *args: False)
     monkeypatch.setattr(
         api, "load_documents",
-        lambda: (["one", "two", "three"], ["guide.pdf", "guide.pdf", "notes.txt"], None),
+        lambda *args, **kwargs: (["one", "two", "three"], ["guide.pdf", "guide.pdf", "notes.txt"], None),
     )
 
     with client(monkeypatch) as test_client:
