@@ -79,7 +79,6 @@ def _connect():
             connection.execute(
                 sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(schema))
             )
-            connection.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
             connection.execute(
                 sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema))
             )
@@ -98,6 +97,8 @@ def initialize_database():
     created_at_default = 'CURRENT_TIMESTAMP::text' if _uses_postgres() else 'CURRENT_TIMESTAMP'
     document_id_type = "BIGSERIAL PRIMARY KEY" if _uses_postgres() else "INTEGER PRIMARY KEY AUTOINCREMENT"
     with _connect() as connection:
+        if _uses_postgres():
+            connection.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
         connection.execute(f"""
             CREATE TABLE IF NOT EXISTS documents (
                 id {document_id_type},
