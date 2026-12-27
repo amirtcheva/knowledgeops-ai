@@ -1,7 +1,7 @@
 """HTTP API for the KnowledgeOps AI knowledge engine.
 
-This is an initial local-development API. Add authentication and tenant-aware
-authorization before exposing it to an untrusted network.
+Tenant API keys and request-scoped storage isolation provide a development
+security foundation; per-user authorization is still required for production.
 """
 from __future__ import annotations
 
@@ -55,11 +55,15 @@ def configured_api_keys() -> dict[str, str]:
         raise RuntimeError("KNOWLEDGEOPS_API_KEYS must contain a valid JSON object.") from exc
     if not isinstance(values, dict) or not values:
         raise RuntimeError("KNOWLEDGEOPS_API_KEYS must be a non-empty JSON object.")
+    seen_keys = set()
     for tenant_id, api_key in values.items():
         if not isinstance(tenant_id, str) or not TENANT_ID_PATTERN.fullmatch(tenant_id):
             raise RuntimeError("API key tenant identifiers must be valid slugs.")
         if not isinstance(api_key, str) or len(api_key) < 32:
             raise RuntimeError("Each API key must contain at least 32 characters.")
+        if api_key in seen_keys:
+            raise RuntimeError("Each tenant must use a unique API key.")
+        seen_keys.add(api_key)
     return values
 
 
