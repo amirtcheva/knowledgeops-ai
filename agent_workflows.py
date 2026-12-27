@@ -1,7 +1,7 @@
-"""Inspectable research workflow for grounded knowledge answers.
+"""Inspectable, model-planned research workflow for grounded knowledge answers.
 
-The quality reviewer is intentionally deterministic: it validates citations
-against retrieved source filenames rather than pretending to be a second LLM.
+The planner is an LLM agent; retrieval is an explicit tool; citation review is
+a deterministic guardrail. Planner failures fall back to the original question.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from rag import generate_answer
+from rag import generate_answer, plan_research_queries
 from vector_store import search_documents
 
 CITATION_PATTERN = re.compile(r"\[Source:\s*([^\]]+)\]")
@@ -22,16 +22,34 @@ def _timestamp() -> str:
 
 
 def _stage(name: str, agent: str, status: str, started: float, started_at: str, details: str) -> dict[str, Any]:
-    completed_at = _timestamp()
     return {
         "name": name,
         "agent": agent,
         "status": status,
         "started_at": started_at,
-        "completed_at": completed_at,
+        "completed_at": _timestamp(),
         "duration_ms": round((time.perf_counter() - started) * 1000, 2),
         "details": details,
     }
+
+
+def _retrieve_research_evidence(queries, documents, sources, embeddings, top_k):
+    """Execute the retrieval tool for each planned query and deduplicate passages."""
+    collected = {}
+    for query in queries:
+        for item in search_documents(
+            query, documents, embeddings, sources=sources, top_k=top_k
+        ):
+            key = (str(item.get("source", "")), str(item.get("text", "")))
+            current = collected.get(key)
+            if current is None or float(item.get("score", 0) or 0) > float(current.get("score", 0) or 0):
+                collected[key] = item
+    ranked = sorted(
+        collected.values(),
+        key=lambda item: float(item.get("score", 0) or 0),
+        reverse=True,
+    )
+    return ranked[:top_k]
 
 
 def run_research_workflow(
@@ -42,7 +60,7 @@ def run_research_workflow(
     top_k: int = 4,
     conversation_history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Run retrieval, grounded synthesis, and deterministic citation review."""
+    """Plan searches, retrieve evidence, synthesize an answer, and review citations."""
     run_id = str(uuid.uuid4())
     workflow_started = time.perf_counter()
     started_at = _timestamp()
@@ -50,17 +68,42 @@ def run_research_workflow(
 
     stage_started_at = _timestamp()
     stage_started = time.perf_counter()
-    evidence = search_documents(
-        question, documents, embeddings, sources=sources, top_k=top_k
+    planner_fallback = False
+    try:
+        queries = plan_research_queries(question)
+        planner_details = f"Planned {len(queries)} focused search query(s)."
+    except Exception as exc:
+        # Retrieval remains available if the planning model is temporarily down.
+        queries = [question]
+        planner_fallback = True
+        planner_details = (
+            "Planner unavailable; used the original question instead "
+            f"({type(exc).__name__})."
+        )
+    stages.append(
+        _stage(
+            "planning",
+            "Research planner agent",
+            "fallback" if planner_fallback else "completed",
+            stage_started,
+            stage_started_at,
+            planner_details,
+        )
+    )
+
+    stage_started_at = _timestamp()
+    stage_started = time.perf_counter()
+    evidence = _retrieve_research_evidence(
+        queries, documents, sources, embeddings, top_k
     )
     stages.append(
         _stage(
             "research",
-            "Research agent",
+            "Document retrieval tool",
             "completed",
             stage_started,
             stage_started_at,
-            f"Retrieved {len(evidence)} relevant passage(s).",
+            f"Executed {len(queries)} search(es) and retained {len(evidence)} unique passage(s).",
         )
     )
 
@@ -72,11 +115,11 @@ def run_research_workflow(
         stages.append(
             _stage(
                 "synthesis",
-                "Research agent",
+                "Answer synthesis agent",
                 "completed",
                 stage_started,
                 stage_started_at,
-                "Generated an answer using retrieved document passages.",
+                "Generated an answer using the deduplicated evidence set.",
             )
         )
 
@@ -113,13 +156,14 @@ def run_research_workflow(
 
     return {
         "run_id": run_id,
-        "workflow": "research_and_quality_review",
+        "workflow": "planned_research_and_quality_review",
         "status": "completed" if quality_passed else "needs_review",
         "started_at": started_at,
         "completed_at": _timestamp(),
         "answer": answer,
         "sources": evidence,
         "stages": stages,
+        "plan": {"queries": queries, "used_fallback": planner_fallback},
         "quality": {
             "passed": quality_passed,
             "citations_found": sorted(citations),
@@ -129,9 +173,10 @@ def run_research_workflow(
         },
         "metrics": {
             "retrieved_chunks": len(evidence),
+            "search_queries": len(queries),
             "elapsed_ms": round((time.perf_counter() - workflow_started) * 1000, 2),
             "token_usage": None,
             "cost_usd": None,
-            "usage_note": "Provider token and cost usage are unavailable from the current model adapter.",
+            "usage_note": "Provider token and cost usage are unavailable from the current model adapter. Query planning adds a model call when the planner is available.",
         },
     }
