@@ -1,0 +1,38 @@
+[
+  {
+    "id": "supported-lost-device",
+    "question": "What should an employee do if a company device is lost?",
+    "answer": "The employee must notify the Security Team within 30 minutes and tell their manager.",
+    "evidence": [
+      {
+        "source": "security_policy.txt",
+        "text": "A lost or stolen company device must be reported to the Security Team within 30 minutes of discovery. The employee must notify their manager as well."
+      }
+    ],
+    "expected_verdict": "supported"
+  },
+  {
+    "id": "unsupported-vacation-days",
+    "question": "How many annual vacation days do full-time employees receive?",
+    "answer": "Full-time employees receive 30 working days of annual vacation leave.",
+    "evidence": [
+      {
+        "source": "employee_handbook.txt",
+        "text": "Full-time employees receive 20 working days of annual vacation leave and 10 working days of paid sick leave per calendar year."
+      }
+    ],
+    "expected_verdict": "unsupported"
+  },
+  {
+    "id": "uncertain-cross-border-guarantee",
+    "question": "Does the handbook guarantee approval for a six-month remote-work stay in another country?",
+    "answer": "The handbook guarantees approval for a six-month stay abroad if the employee requests it 30 days in advance.",
+    "evidence": [
+      {
+        "source": "employee_handbook.txt",
+        "text": "Any work performed from another country requires advance approval from both Human Resources and Legal. Approval is not automatic and must be received before the employee begins working from that location."
+      }
+    ],
+    "expected_verdict": "uncertain"
+  }
+]

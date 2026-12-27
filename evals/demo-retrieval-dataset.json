@@ -1,0 +1,32 @@
+[
+  {
+    "id": "core-collaboration-hours",
+    "question": "What are Northstar Labs' core collaboration hours?",
+    "relevant_sources": ["employee_handbook.txt"]
+  },
+  {
+    "id": "vacation-entitlement",
+    "question": "How many annual vacation and paid sick leave days do full-time employees receive?",
+    "relevant_sources": ["employee_handbook.txt"]
+  },
+  {
+    "id": "lost-device-response",
+    "question": "How quickly must a lost company device be reported, and who must be notified?",
+    "relevant_sources": ["security_policy.txt"]
+  },
+  {
+    "id": "receipt-deadline",
+    "question": "What is the receipt threshold and expense report submission deadline?",
+    "relevant_sources": ["expense_policy.txt"]
+  },
+  {
+    "id": "domestic-meal-limit",
+    "question": "What is the daily domestic business-travel meal allowance?",
+    "relevant_sources": ["expense_policy.txt"]
+  },
+  {
+    "id": "unanswerable-pet-leave",
+    "question": "How many paid days off does Northstar Labs provide when an employee adopts a pet?",
+    "relevant_sources": []
+  }
+]
