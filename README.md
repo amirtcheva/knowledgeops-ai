@@ -28,18 +28,18 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 
 ### API authentication and tenant isolation
 
-The API supports tenant-scoped API keys through the server-side \`KNOWLEDGEOPS_API_KEYS\` environment variable. Configure a JSON object whose keys are tenant slugs and whose values are unique random secrets of at least 32 characters. Send the matching secret in the \`X-API-Key\` header. For example:
+The API supports tenant-scoped API keys through the server-side `KNOWLEDGEOPS_API_KEYS` environment variable. Configure a JSON object whose keys are tenant slugs and whose values are unique random secrets of at least 32 characters. Send the matching secret in the `X-API-Key` header. For example:
 
-\`\`\`bash
+```bash
 export KNOWLEDGEOPS_ENVIRONMENT=production
 export KNOWLEDGEOPS_API_KEYS='{"default":"replace-with-a-unique-32-character-or-longer-secret","team-a":"use-a-different-unique-secret-of-32-characters-or-more"}'
-\`\`\`
+```
 
-All documents, workflow runs, evaluation reports, and review decisions are stored in a separate SQLite database file for the authenticated tenant. The existing \`knowledge_base.db\` remains the \`default\` tenant's database; other tenant databases use a tenant-specific filename. A tenant cannot access another tenant's records by changing a document name or run ID. The public \`/health\` endpoint and API schema documentation are exempt from API-key authentication; data and workflow endpoints require a valid key whenever keys are configured.
+All documents, workflow runs, evaluation reports, and review decisions are stored in a separate SQLite database file for the authenticated tenant. The existing `knowledge_base.db` remains the `default` tenant's database; other tenant databases use a tenant-specific filename. A tenant cannot access another tenant's records by changing a document name or run ID. The public `/health` endpoint and API schema documentation are exempt from API-key authentication; data and workflow endpoints require a valid key whenever keys are configured.
 
-For local development, \`KNOWLEDGEOPS_ENVIRONMENT\` defaults to \`development\`. If no API keys are configured, requests use the \`default\` tenant without authentication and the server logs a warning. This bypass is for localhost development only. Any other environment requires configured keys and fails closed if they are missing.
+For local development, `KNOWLEDGEOPS_ENVIRONMENT` defaults to `development`. If no API keys are configured, requests use the `default` tenant without authentication and the server logs a warning. This bypass is for localhost development only. Any other environment requires configured keys and fails closed if they are missing.
 
-The browser frontend can send a local development key using \`NEXT_PUBLIC_API_KEY\` in \`.env.local\`. **That variable is embedded in the browser bundle and is not a production secret.** Do not deploy a public frontend with a tenant API key compiled into it. A production deployment needs a server-side authentication/session layer or trusted API gateway, secret management, HTTPS, per-user authorization and audit identity. These tenant keys identify a tenant, not an individual user, and do not provide role-based access control.
+The browser frontend can send a local development key using `NEXT_PUBLIC_API_KEY` in `.env.local`. **That variable is embedded in the browser bundle and is not a production secret.** Do not deploy a public frontend with a tenant API key compiled into it. A production deployment needs a server-side authentication/session layer or trusted API gateway, secret management, HTTPS, per-user authorization and audit identity. These tenant keys identify a tenant, not an individual user, and do not provide role-based access control.
 
 ## API endpoints
 
@@ -120,7 +120,7 @@ Open `/agents/evaluations` from Agent Operations to run retrieval, answer-qualit
 
 The API now supports tenant-scoped API-key authentication and separate local SQLite files per tenant. Production-mode startup fails if API keys are missing; the unauthenticated default-tenant mode is limited to local development. API keys are compared without storing them in the database, and request tenant context is isolated across concurrent requests.
 
-This is a security foundation, not a production security certification. API keys identify tenants rather than individual users. Per-user identity, roles, per-document permissions, authenticated reviewer identity, rate limiting, centralized secret rotation, shared production database controls, and production-grade audit logging remain outstanding. The frontend's \`NEXT_PUBLIC_API_KEY\` is browser-visible and must only be used for local development. Do not expose the current deployment publicly until a server-side identity/session layer or trusted gateway and the remaining production controls are in place. Do not commit API keys or local database files.
+This is a security foundation, not a production security certification. API keys identify tenants rather than individual users. Per-user identity, roles, per-document permissions, authenticated reviewer identity, rate limiting, centralized secret rotation, shared production database controls, and production-grade audit logging remain outstanding. The frontend's `NEXT_PUBLIC_API_KEY` is browser-visible and must only be used for local development. Do not expose the current deployment publicly until a server-side identity/session layer or trusted gateway and the remaining production controls are in place. Do not commit API keys or local database files.
 
 ## Roadmap
 
