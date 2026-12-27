@@ -118,7 +118,7 @@ def test_research_workflow_endpoint_returns_execution_trace(monkeypatch):
     monkeypatch.setattr(
         api,
         "save_workflow_run",
-        lambda run, question: saved.update({"run": run, "question": question}),
+        lambda run, question, **kwargs: saved.update({"run": run, "question": question}),
     )
 
     with TestClient(api.app) as client:
