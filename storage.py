@@ -559,7 +559,12 @@ def get_workflow_run(run_id, subject=None, role=None):
         ).fetchone()
     if row is None:
         return None
-    if subject is not None and role != "admin" and row["owner_subject"] not in {"legacy", subject}:
+    if (
+        subject is not None
+        and role != "admin"
+        and row["owner_subject"] not in {"legacy", subject}
+        and not (role == "reviewer" and row["status"] == "needs_review")
+    ):
         return None
     return _workflow_run_from_row(row)
 
