@@ -121,3 +121,16 @@ def test_load_dataset_requires_json_array(tmp_path):
     dataset.write_text('{"question": "not an array"}', encoding="utf-8")
     with pytest.raises(ValueError, match="JSON array"):
         load_dataset(dataset)
+
+
+def test_unanswerable_case_does_not_pass_when_evidence_was_retrieved_even_if_model_abstains():
+    report = evaluate_answers(
+        [{"question": "Unknown", "relevant_sources": [], "required_facts": []}],
+        ["chunk"], ["policy.pdf"], object(),
+        search_fn=lambda *args, **kwargs: [{"source": "policy.pdf", "text": "Unrelated"}],
+        answer_fn=lambda *args, **kwargs: ABSTENTION_ANSWER,
+    )
+
+    assert report["results"][0]["abstained"] is False
+    assert report["results"][0]["passed"] is False
+    assert report["metrics"]["abstention_accuracy"] == 0.0
