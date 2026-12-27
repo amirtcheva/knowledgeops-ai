@@ -1,6 +1,7 @@
 "use client";
 
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import AuthControls from "./components/auth-controls";
 import {
   Activity, ArrowUpRight, BookOpen, Check, ChevronDown, CircleHelp, Command,
   FileText, FileUp, FolderOpen, Gauge, Layers3, LoaderCircle, MessageSquare,
@@ -20,7 +21,7 @@ const API_KEY = process.env.NEXT_PUBLIC_API_KEY || "";
 function apiFetch(input: string, init?: RequestInit) {
   const headers = new Headers(init?.headers);
   if (API_KEY) headers.set("X-API-Key", API_KEY);
-  return fetch(input, { ...init, headers });
+  return fetch(input, { ...init, headers, credentials: "include" });
 }
 const CONVERSATION_STORAGE_KEY = "knowledgeops-ai-conversation";
 
@@ -377,6 +378,7 @@ export default function Home() {
         <header className="sticky top-0 z-10 flex h-[68px] items-center justify-between border-b border-line bg-white/90 px-5 backdrop-blur-md sm:px-8">
           <div className="flex items-center gap-2 text-xs text-muted"><span>Workspace</span><span>/</span><span className="font-semibold text-ink">{activeTab === "overview" ? "Overview" : "Knowledge search"}</span></div>
           <div className="flex items-center gap-3">
+            <AuthControls />
             <div className={`flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-semibold ${apiOnline ? "bg-mint text-forest" : "bg-amber-50 text-amber-700"}`}><span className={`h-1.5 w-1.5 rounded-full ${apiOnline ? "bg-forest" : "bg-amber-500"}`} />{apiOnline ? "API connected" : "API disconnected"}</div>
             <button aria-label="Help" className="hidden rounded-full p-2 text-muted hover:bg-canvas sm:block"><CircleHelp size={18} /></button>
             <div className="grid h-8 w-8 place-items-center rounded-full bg-[#e9eee9] text-xs font-bold text-[#56645a]">K</div>
