@@ -29,6 +29,37 @@ Open `https://YOUR_DOMAIN`; the API docs are at `https://YOUR_DOMAIN/api/docs`. 
 
 This is a production-oriented single-host starting point, not a managed high-availability deployment. Before handling sensitive production data, configure host firewalls and backups, monitor disk/volume capacity, rotate secrets, restrict SSH, apply OS/container updates, and test database restore procedures. The example env file is a template: never commit the populated `.env.production` file or paste provider secrets into source control. For high availability, use managed PostgreSQL/Redis, a managed secret store, external log/trace aggregation, and multiple application instances behind a load balancer.
 
+## Demo corpus and evaluation pack
+
+The repository includes a small fictional **Northstar Labs** policy corpus and labeled evaluation datasets. The documents are synthetic examples for repeatable demonstrations; they are not real company policies and should not be presented as such.
+
+Seed the documents into the active SQLite or PostgreSQL tenant database:
+
+```bash
+# Local API/database
+python seed_demo.py --tenant-id default --owner-subject local-developer
+
+# Or, with the local Docker Compose stack already running
+docker compose exec api python seed_demo.py --tenant-id default --owner-subject local-developer
+```
+
+For an OIDC tenant, use the stable `subject` configured in `KNOWLEDGEOPS_OIDC_PRINCIPALS` (for example, `platform-admin`). The command is idempotent: existing demo filenames are skipped. Add `--replace` only when you intend to replace their content and reset document ownership and grants.
+
+Included datasets:
+
+- `evals/demo-retrieval-dataset.json` — source-ranking cases, including an unanswerable question.
+- `evals/demo-answer-dataset.json` — expected facts and forbidden claims for answer-quality evaluation.
+- `evals/demo-grounding-dataset.json` — human-labeled supported, unsupported, and uncertain cases for the LLM grounding judge.
+
+Run retrieval and answer-quality evaluations from the repository root:
+
+```bash
+python evaluation.py --dataset evals/demo-retrieval-dataset.json --top-k 5 --output evals/demo-retrieval-report.json
+python answer_evaluation.py --dataset evals/demo-answer-dataset.json --top-k 5 --output evals/demo-answer-report.json
+```
+
+The answer-quality and grounding-judge evaluations call the configured model provider and may incur usage costs. You can also paste the dataset JSON into Agent Operations → Evaluation Lab and choose the matching evaluation type. Inspect individual failures and false positives/negatives; deterministic phrase coverage and judge agreement are diagnostic signals, not proof of semantic correctness.
+
 ## Run locally
 
 Requirements: Python 3.10+ and the dependencies in `requirements.txt`.
