@@ -11,6 +11,7 @@ type DocumentItem = { filename: string; chunk_count: number };
 type SearchResult = { source?: string; text?: string; score?: number };
 type ApiDocumentResponse = { documents: DocumentItem[]; total_documents: number; total_chunks: number };
 type ChatTurn = { question: string; answer: string; sources: SearchResult[] };
+type ChatConversation = { id: string; title: string; turns: ChatTurn[]; updatedAt: string };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 const CONVERSATION_STORAGE_KEY = "knowledgeops-ai-conversation";
@@ -42,7 +43,8 @@ export default function Home() {
   const [query, setQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [question, setQuestion] = useState("");
-  const [conversation, setConversation] = useState<ChatTurn[]>([]);
+  const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState("");
   const [conversationHydrated, setConversationHydrated] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -74,10 +76,32 @@ export default function Home() {
       if (saved) {
         const parsed: unknown = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          setConversation(parsed.filter((turn): turn is ChatTurn =>
+          const turns = parsed.filter((turn): turn is ChatTurn =>
             turn && typeof turn.question === "string" &&
             typeof turn.answer === "string" && Array.isArray(turn.sources)
-          ).slice(-30));
+          ).slice(-30);
+          const migrated: ChatConversation = {
+            id: window.crypto.randomUUID(),
+            title: turns[0]?.question.slice(0, 42) || "New conversation",
+            turns,
+            updatedAt: new Date().toISOString()
+          };
+          setConversations([migrated]);
+          setActiveConversationId(migrated.id);
+        } else if (parsed && typeof parsed === "object" && "conversations" in parsed && Array.isArray(parsed.conversations)) {
+          const restored = parsed.conversations.filter((item): item is ChatConversation =>
+            item && typeof item.id === "string" && typeof item.title === "string" &&
+            Array.isArray(item.turns) && typeof item.updatedAt === "string"
+          ).map((item) => ({ ...item, turns: item.turns.filter((turn: ChatTurn) =>
+            turn && typeof turn.question === "string" && typeof turn.answer === "string" && Array.isArray(turn.sources)
+          ).slice(-30) })).slice(0, 30);
+          if (restored.length) {
+            setConversations(restored);
+            setActiveConversationId(
+              restored.some((item) => item.id === parsed.activeConversationId)
+                ? parsed.activeConversationId as string : restored[0].id
+            );
+          }
         }
       }
     } catch {
@@ -89,15 +113,76 @@ export default function Home() {
 
   useEffect(() => {
     if (!conversationHydrated) return;
+    if (conversations.length === 0) {
+      const initial: ChatConversation = {
+        id: window.crypto.randomUUID(), title: "New conversation",
+        turns: [], updatedAt: new Date().toISOString()
+      };
+      setConversations([initial]);
+      setActiveConversationId(initial.id);
+      return;
+    }
     try {
-      window.localStorage.setItem(
-        CONVERSATION_STORAGE_KEY,
-        JSON.stringify(conversation.slice(-30))
-      );
+      window.localStorage.setItem(CONVERSATION_STORAGE_KEY, JSON.stringify({
+        conversations: conversations.slice(0, 30),
+        activeConversationId
+      }));
     } catch {
       setNotice("Conversation history could not be saved in this browser.");
     }
-  }, [conversation, conversationHydrated]);
+  }, [conversations, activeConversationId, conversationHydrated]);
+
+  const conversation = conversations.find((item) => item.id === activeConversationId)?.turns || [];
+  const setConversation = useCallback((update: React.SetStateAction<ChatTurn[]>) => {
+    setConversations((previous) => previous.map((item) => {
+      if (item.id !== activeConversationId) return item;
+      const turns = typeof update === "function" ? update(item.turns) : update;
+      return {
+        ...item,
+        turns: turns.slice(-30),
+        title: item.title === "New conversation" && turns.length
+          ? turns[0].question.slice(0, 42) || item.title : item.title,
+        updatedAt: new Date().toISOString()
+      };
+    }));
+  }, [activeConversationId]);
+
+  function createConversation() {
+    if (busy) return;
+    const next: ChatConversation = {
+      id: window.crypto.randomUUID(), title: "New conversation",
+      turns: [], updatedAt: new Date().toISOString()
+    };
+    setConversations((previous) => [next, ...previous].slice(0, 30));
+    setActiveConversationId(next.id);
+    setQuestion("");
+  }
+
+  function renameConversation(id: string) {
+    if (busy) return;
+    const current = conversations.find((item) => item.id === id);
+    if (!current) return;
+    const title = window.prompt("Rename conversation", current.title)?.trim();
+    if (title) setConversations((previous) => previous.map((item) =>
+      item.id === id ? { ...item, title: title.slice(0, 60), updatedAt: new Date().toISOString() } : item
+    ));
+  }
+
+  function deleteConversation(id: string) {
+    if (busy || !window.confirm("Delete this conversation?")) return;
+    const remaining = conversations.filter((item) => item.id !== id);
+    if (!remaining.length) {
+      const replacement: ChatConversation = {
+        id: window.crypto.randomUUID(), title: "New conversation",
+        turns: [], updatedAt: new Date().toISOString()
+      };
+      setConversations([replacement]);
+      setActiveConversationId(replacement.id);
+    } else {
+      setConversations(remaining);
+      if (activeConversationId === id) setActiveConversationId(remaining[0].id);
+    }
+  }
 
   const totalDocuments = documents.length;
   const recentDocuments = useMemo(() => documents.slice(0, 5), [documents]);
@@ -242,7 +327,20 @@ export default function Home() {
           <button onClick={() => setActiveTab("search")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] font-semibold ${activeTab === "search" ? "bg-mint text-forest" : "text-[#69756e] hover:bg-canvas"}`}><Search size={17} /> Knowledge search</button>
           <button onClick={() => fileInput.current?.click()} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] font-semibold text-[#69756e] hover:bg-canvas"><FolderOpen size={17} /> Documents</button>
         </nav>
-        <div className="mb-3 mt-9 px-3 text-[10px] font-bold uppercase tracking-[.16em] text-[#a0aaa3]">Coming next</div>
+        <div className="mb-3 mt-8 flex items-center justify-between px-3">
+          <div className="text-[10px] font-bold uppercase tracking-[.16em] text-[#a0aaa3]">Your chats</div>
+          <button onClick={createConversation} disabled={busy} className="rounded-md px-2 py-1 text-[10px] font-semibold text-forest hover:bg-mint disabled:opacity-40">+ New</button>
+        </div>
+        <div className="max-h-52 space-y-1 overflow-y-auto">
+          {conversations.map((item) => <div key={item.id} className={`group flex items-center gap-1 rounded-lg ${item.id === activeConversationId ? "bg-mint" : "hover:bg-canvas"}`}>
+            <button onClick={() => !busy && setActiveConversationId(item.id)} disabled={busy} title={item.title} className={`min-w-0 flex-1 truncate px-3 py-2 text-left text-[11px] font-medium ${item.id === activeConversationId ? "text-forest" : "text-[#69756e]"}`}>
+              <MessageSquare size={12} className="mr-2 inline-block" />{item.title}
+            </button>
+            <button onClick={() => renameConversation(item.id)} disabled={busy} aria-label={`Rename ${item.title}`} className="hidden px-1 text-[10px] text-muted hover:text-forest group-hover:block">Edit</button>
+            <button onClick={() => deleteConversation(item.id)} disabled={busy} aria-label={`Delete ${item.title}`} className="hidden px-2 text-[10px] text-muted hover:text-red-600 group-hover:block">×</button>
+          </div>)}
+        </div>
+        <div className="mb-3 mt-7 px-3 text-[10px] font-bold uppercase tracking-[.16em] text-[#a0aaa3]">Coming next</div>
         <div className="space-y-1 text-[13px] font-medium text-[#9aa49d]">
           <div className="flex items-center gap-3 rounded-xl px-3 py-2.5"><Activity size={17} /> Agent operations <span className="ml-auto rounded-md bg-canvas px-1.5 py-0.5 text-[9px]">SOON</span></div>
           <div className="flex items-center gap-3 rounded-xl px-3 py-2.5"><ShieldCheck size={17} /> Governance <span className="ml-auto rounded-md bg-canvas px-1.5 py-0.5 text-[9px]">SOON</span></div>
@@ -288,7 +386,7 @@ export default function Home() {
 
           <section className="mt-6 grid gap-5 xl:grid-cols-[1.25fr_.75fr]">
             <div className="rounded-2xl border border-line bg-white p-5 shadow-soft sm:p-6">
-              <div className="mb-5 flex items-center justify-between"><div><div className="text-sm font-bold tracking-tight">Ask your knowledge base</div><div className="mt-1 text-[11px] text-muted">Get a grounded answer with supporting sources.</div></div><div className="flex items-center gap-2">{conversation.length > 0 && <button type="button" onClick={() => setConversation([])} className="rounded-lg border border-line px-2.5 py-2 text-[10px] font-semibold text-muted hover:bg-canvas">New chat</button>}<span className="rounded-lg bg-mint p-2 text-forest"><Sparkles size={17} /></span></div></div>
+              <div className="mb-5 flex items-center justify-between"><div><div className="text-sm font-bold tracking-tight">Ask your knowledge base</div><div className="mt-1 text-[11px] text-muted">Get a grounded answer with supporting sources.</div></div><div className="flex items-center gap-2"><button type="button" onClick={createConversation} disabled={busy} className="rounded-lg border border-line px-2.5 py-2 text-[10px] font-semibold text-muted hover:bg-canvas disabled:opacity-40">New chat</button><span className="rounded-lg bg-mint p-2 text-forest"><Sparkles size={17} /></span></div></div>
               <form onSubmit={askQuestion}>
                 <textarea value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask something about your uploaded documents..." rows={3} className="w-full resize-none rounded-xl border border-line bg-[#fbfcfa] p-4 text-[13px] leading-6 outline-none transition placeholder:text-[#a1aaa3] focus:border-[#8bb49b] focus:ring-4 focus:ring-mint" />
                 <div className="mt-3 flex items-center justify-between"><span className="text-[10px] text-muted">Answers use your indexed documents as context.</span><button disabled={busy || !question.trim() || !apiOnline} className="inline-flex items-center gap-2 rounded-lg bg-forest px-3.5 py-2 text-[11px] font-semibold text-white hover:bg-[#174f3a] disabled:cursor-not-allowed disabled:opacity-40">{busy ? <LoaderCircle size={14} className="animate-spin" /> : <Send size={13} />} Ask question</button></div>
