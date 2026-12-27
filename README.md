@@ -2,6 +2,11 @@
 
 An AI-powered knowledge operations platform evolving from a document RAG assistant.
 
+## Architecture and security
+
+- [System architecture](docs/architecture.md)
+- [Security model and known limitations](SECURITY.md)
+
 ## Current architecture
 
 - **Knowledge engine:** Python document extraction, FastEmbed embeddings, semantic retrieval, and grounded answer generation.
@@ -73,6 +78,18 @@ OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer-your-collector-token
 ```
 
 The API instruments FastAPI request spans and adds the request ID, tenant ID, and principal role as attributes. It deliberately does not add request bodies, document text, API keys, or principal subjects. No collector is bundled; tracing remains off by default and can be connected to an OpenTelemetry-compatible backend of your choice.
+
+## Portfolio demo walkthrough
+
+1. Start the local stack with `docker compose up --build`.
+2. Seed the fictional policy corpus with `docker compose exec api python seed_demo.py --tenant-id default --owner-subject local-developer`.
+3. Open `http://localhost:3000` and ask: **"How quickly must a lost company device be reported, and who must be notified?"** Inspect the answer and its cited source.
+4. Open **Agent Operations**, run a multi-part research question, and inspect the planned queries, retrieval evidence, workflow stages, citation review, and saved run history.
+5. Open **Evaluation Lab** and run the demo retrieval, answer-quality, and grounding datasets. Compare aggregate metrics with individual failed cases rather than treating a single score as proof.
+6. Open the document **Access** dialog to inspect ownership and share grants. Sharing targets must be configured tenant principals.
+7. Inspect the audit trail and API schemas at `http://localhost:8000/docs`. The `/ready` endpoint reports whether the database and rate limiter are available.
+
+The local profile uses the development principal `local-developer`; OIDC sign-in requires the separate provider configuration described above. For an interview, explain both what the demo proves and the limitations in [SECURITY.md](SECURITY.md).
 
 ## Run locally
 
