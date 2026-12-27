@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Activity, ArrowLeft, BarChart3, CheckCircle2, CircleAlert,
@@ -66,7 +66,7 @@ type EvaluationReport = {
   notes: string[];
 };
 
-function prettyMetric(key: string) {
+type EvaluationRunSummary = {\n  run_id: string;\n  evaluation_type: "retrieval" | "answer";\n  status: string;\n  started_at: string;\n  completed_at: string;\n  dataset_size: number;\n  top_k: number;\n  metrics: Record<string, number | null>;\n};\n\nfunction prettyMetric(key: string) {
   return key.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
@@ -84,7 +84,7 @@ export default function EvaluationDashboardPage() {
   const [report, setReport] = useState<EvaluationReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState("");\n  const [history, setHistory] = useState<EvaluationRunSummary[]>([]);\n  const [historyBusy, setHistoryBusy] = useState(false);\n  const [historyError, setHistoryError] = useState("");\n  const [selectedRunId, setSelectedRunId] = useState("");
 
   const metricEntries = useMemo(
     () => report ? Object.entries(report.metrics).filter((entry): entry is [string, number | null] =>
@@ -93,7 +93,7 @@ export default function EvaluationDashboardPage() {
     [report]
   );
 
-  function changeEvaluationType(next: "retrieval" | "answer") {
+  async function refreshHistory() {\n    setHistoryBusy(true);\n    setHistoryError("");\n    try {\n      const response = await fetch(`${API_BASE}/evaluations/runs?limit=20&offset=0`);\n      const body = await response.json().catch(() => null);\n      if (!response.ok) throw new Error(body?.detail || `History unavailable (${response.status}).`);\n      setHistory(body.runs as EvaluationRunSummary[]);\n    } catch (err) {\n      setHistoryError(err instanceof Error ? err.message : "Could not load evaluation history.");\n    } finally {\n      setHistoryBusy(false);\n    }\n  }\n\n  useEffect(() => {\n    void refreshHistory();\n  }, []);\n\n  async function openSavedRun(runId: string) {\n    setHistoryError("");\n    setSelectedRunId(runId);\n    try {\n      const response = await fetch(`${API_BASE}/evaluations/runs/${encodeURIComponent(runId)}`);\n      const body = await response.json().catch(() => null);\n      if (!response.ok) throw new Error(body?.detail || `Could not load run (${response.status}).`);\n      setReport({ ...body.report, evaluation_type: body.evaluation_type, run_id: body.run_id });\n      setEvaluationType(body.evaluation_type);\n      setTopK(String(body.top_k));\n      setNotice(`Loaded saved evaluation ${runId.slice(0, 8)}.`);\n    } catch (err) {\n      setHistoryError(err instanceof Error ? err.message : "Could not load saved evaluation.");\n    }\n  }\n\n  function changeEvaluationType(next: "retrieval" | "answer") {
     setEvaluationType(next);
     setDataset(JSON.stringify(next === "retrieval" ? retrievalExample : answerExample, null, 2));
     setReport(null);
@@ -208,7 +208,31 @@ export default function EvaluationDashboardPage() {
           </section>
         </div>
 
-        <section className="mt-5 flex items-start gap-3 rounded-2xl border border-[#e2e9e2] bg-white p-4"><FileText size={16} className="mt-0.5 shrink-0 text-[#276348]" /><div><h2 className="text-xs font-bold">Reports are currently session-only</h2><p className="mt-1 text-[11px] leading-5 text-[#718076]">This first dashboard displays the report returned by the API but does not persist evaluation runs or show historical trends. Retrieval metrics measure source ranking; answer metrics use deterministic phrase checks and are not proof of semantic correctness. Reports are not saved to workflow history.</p></div></section>
+        <section className="mt-5 rounded-2xl border border-[#e2e9e2] bg-white p-5 shadow-sm sm:p-6">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div><h2 className="text-sm font-bold">Evaluation history</h2><p className="mt-0.5 text-[11px] text-[#87938a]">Saved runs, metrics, and historical comparisons</p></div>
+            <button type="button" onClick={() => void refreshHistory()} disabled={historyBusy} className="rounded-lg border border-[#dfe7df] px-3 py-2 text-[10px] font-semibold text-[#526157] hover:bg-[#fbfcfa] disabled:opacity-50">{historyBusy ? "Refreshing..." : "Refresh"}</button>
+          </div>
+          {historyError && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-xs text-red-700">{historyError}</p>}
+          {history.length === 0 && !historyBusy ? <p className="rounded-xl border border-dashed border-[#dce5dc] bg-[#fbfcfa] p-6 text-center text-xs text-[#87938a]">No saved evaluations yet. Run an evaluation to start building a history.</p> : <div className="overflow-x-auto">
+            <table className="w-full min-w-[620px] text-left text-xs">
+              <thead><tr className="border-b border-[#e8eee8] text-[10px] uppercase tracking-wider text-[#87938a]"><th className="px-3 py-3">Run</th><th className="px-3 py-3">Type</th><th className="px-3 py-3">Date</th><th className="px-3 py-3">Cases</th><th className="px-3 py-3">Pass rate</th><th className="px-3 py-3">Action</th></tr></thead>
+              <tbody>{history.map((run) => {
+                const passRate = run.metrics.overall_case_pass_rate ?? run.metrics.answerable_case_pass_rate ?? run.metrics.hit_rate_at_k ?? null;
+                return <tr key={run.run_id} className={selectedRunId === run.run_id ? "border-b border-[#edf1ed] bg-[#f5f9f5]" : "border-b border-[#edf1ed]"}>
+                  <td className="px-3 py-3 font-mono text-[10px] text-[#526157]">{run.run_id.slice(0, 8)}</td>
+                  <td className="px-3 py-3 font-semibold text-[#3d4c41]">{run.evaluation_type === "retrieval" ? "Retrieval" : "Answer quality"}</td>
+                  <td className="px-3 py-3 text-[#718076]">{new Date(run.completed_at).toLocaleString()}</td>
+                  <td className="px-3 py-3 text-[#718076]">{run.dataset_size}</td>
+                  <td className="px-3 py-3 font-semibold text-[#3d4c41]">{typeof passRate === "number" ? `${(passRate * 100).toFixed(1)}%` : "—"}</td>
+                  <td className="px-3 py-3"><button type="button" onClick={() => void openSavedRun(run.run_id)} className="font-bold text-[#276348] hover:underline">{selectedRunId === run.run_id ? "Selected" : "View report"}</button></td>
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>}
+          <p className="mt-3 text-[10px] leading-5 text-[#87938a]">The table shows the latest 20 runs. Select a run to reopen its complete report. Pass-rate values are only shown where the evaluation exposes a comparable metric; retrieval and answer-quality metrics should not be treated as interchangeable.</p>
+        </section>
+        <section className="mt-5 flex items-start gap-3 rounded-2xl border border-[#e2e9e2] bg-white p-4"><FileText size={16} className="mt-0.5 shrink-0 text-[#276348]" /><div><h2 className="text-xs font-bold">Evaluation records are stored locally</h2><p className="mt-1 text-[11px] leading-5 text-[#718076]">Runs and complete reports are persisted in the local SQLite database. This is single-instance development storage, not multi-user or production-grade retention. Retrieval metrics measure source ranking; answer metrics use deterministic phrase checks and are not proof of semantic correctness.</p></div></section>
         <footer className="py-8 text-center text-[10px] text-[#98a29a]">KnowledgeOps AI · Evaluation lab</footer>
       </div>
     </main>
