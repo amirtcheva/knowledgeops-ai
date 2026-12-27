@@ -47,6 +47,7 @@ def evaluate_answers(
     answerable_passes: list[float] = []
     unanswerable_passes: list[float] = []
     forbidden_match_count = 0
+    relevant_source_hits = 0
 
     for position, case in enumerate(cases, start=1):
         question = case.get("question")
@@ -88,6 +89,9 @@ def evaluate_answers(
         forbidden_matches = [fact for fact in forbidden_facts if _normalize(fact) in normalized_answer]
         citations = CITATION_PATTERN.findall(answer)
         allowed_sources = set(retrieved_sources)
+        relevant_source_found = bool(allowed_sources.intersection(relevant_sources))
+        if relevant_source_found:
+            relevant_source_hits += 1
         invalid_citations = sorted(set(citations) - allowed_sources)
 
         expected_fact_count += len(required_facts)
@@ -97,7 +101,7 @@ def evaluate_answers(
         forbidden_match_count += len(forbidden_matches)
 
         if answerable:
-            passed = bool(evidence) and not missing_facts and not forbidden_matches and bool(citations) and not invalid_citations
+            passed = relevant_source_found and not missing_facts and not forbidden_matches and bool(citations) and not invalid_citations
             answerable_passes.append(1.0 if passed else 0.0)
             abstained = False
         else:
@@ -110,6 +114,8 @@ def evaluate_answers(
             "question": question,
             "answer": answer,
             "retrieved_sources": retrieved_sources,
+            "relevant_sources": relevant_sources,
+            "relevant_source_found": relevant_source_found,
             "expected_unanswerable": not answerable,
             "abstained": abstained,
             "required_facts": required_facts,
@@ -128,6 +134,9 @@ def evaluate_answers(
             "answerable_cases": len(answerable_passes),
             "answerable_case_pass_rate": (
                 sum(answerable_passes) / len(answerable_passes) if answerable_passes else None
+            ),
+            "relevant_source_hit_rate": (
+                relevant_source_hits / len(answerable_passes) if answerable_passes else None
             ),
             "required_fact_coverage": (
                 matched_fact_count / expected_fact_count if expected_fact_count else None
