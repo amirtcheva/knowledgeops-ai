@@ -1,10 +1,20 @@
+import asyncio
 import json
+import os
+import uuid
+
+import pytest
 
 from fastapi.testclient import TestClient
 
 import api
 import storage
-from rate_limit import SlidingWindowRateLimiter, rate_limit_settings
+from rate_limit import (
+    RedisSlidingWindowRateLimiter,
+    SlidingWindowRateLimiter,
+    create_rate_limiter,
+    rate_limit_settings,
+)
 
 
 def test_sliding_window_allows_limit_then_blocks_until_oldest_event_expires():
@@ -91,3 +101,73 @@ def test_api_limits_are_per_principal_and_expensive_routes_have_separate_budget(
     finally:
         storage.reset_current_tenant(token)
     assert any(event["status_code"] == 429 for event in events)
+
+
+
+def test_redis_backend_requires_a_connection_url(monkeypatch):
+    monkeypatch.setenv("KNOWLEDGEOPS_RATE_LIMIT_BACKEND", "redis")
+    monkeypatch.delenv("KNOWLEDGEOPS_REDIS_URL", raising=False)
+    with pytest.raises(RuntimeError, match="KNOWLEDGEOPS_REDIS_URL"):
+        create_rate_limiter()
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_REDIS_URL"),
+    reason="Set TEST_REDIS_URL to run Redis integration tests.",
+)
+def test_redis_limiter_shares_atomic_sliding_window_counters():
+    async def exercise():
+        limiter = RedisSlidingWindowRateLimiter(
+            os.environ["TEST_REDIS_URL"],
+            key_prefix=f"knowledgeops:test:{uuid.uuid4().hex}",
+        )
+        try:
+            first = await limiter.async_check("tenant-a:alice:general", 1, 30)
+            blocked = await limiter.async_check("tenant-a:alice:general", 1, 30)
+            separate_principal = await limiter.async_check(
+                "tenant-a:bob:general", 1, 30
+            )
+            assert first["allowed"] is True
+            assert first["remaining"] == 0
+            assert blocked["allowed"] is False
+            assert blocked["retry_after"] >= 1
+            assert separate_principal["allowed"] is True
+        finally:
+            await limiter.close()
+
+    asyncio.run(exercise())
+
+
+def test_api_fails_closed_when_shared_rate_limiter_is_unavailable(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(storage, "DB_PATH", str(tmp_path / "redis-outage.db"))
+    monkeypatch.setenv("KNOWLEDGEOPS_ENVIRONMENT", "production")
+    monkeypatch.setenv(
+        "KNOWLEDGEOPS_API_KEYS",
+        json.dumps({
+            "tenant-outage": [
+                {"key": "c" * 40, "subject": "operator", "role": "admin"}
+            ]
+        }),
+    )
+    api.rate_limiter.reset()
+
+    async def unavailable(*args, **kwargs):
+        raise RuntimeError("Redis unavailable")
+
+    monkeypatch.setattr(api.rate_limiter, "async_check", unavailable)
+    with TestClient(api.app) as client:
+        response = client.get(
+            "/documents", headers={"X-API-Key": "c" * 40}
+        )
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "1"
+    assert response.headers["x-request-id"]
+    token = storage.set_current_tenant("tenant-outage")
+    try:
+        events = storage.list_audit_events(limit=20, subject="operator")
+    finally:
+        storage.reset_current_tenant(token)
+    assert any(event["status_code"] == 503 for event in events)
