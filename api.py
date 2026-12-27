@@ -201,6 +201,44 @@ def configured_oidc_principals() -> dict[str, dict[str, str]]:
     return normalized
 
 
+def configured_oidc_email_principals() -> dict[str, dict[str, str]]:
+    """Map verified OIDC email addresses to tenant-scoped application principals."""
+    raw = os.getenv("KNOWLEDGEOPS_OIDC_EMAIL_PRINCIPALS", "").strip()
+    if not raw:
+        return {}
+    try:
+        values = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("KNOWLEDGEOPS_OIDC_EMAIL_PRINCIPALS must be valid JSON.") from exc
+    if not isinstance(values, dict) or not values:
+        raise RuntimeError("KNOWLEDGEOPS_OIDC_EMAIL_PRINCIPALS must be a non-empty JSON object.")
+
+    normalized: dict[str, dict[str, str]] = {}
+    for email, entry in values.items():
+        if not isinstance(email, str):
+            raise RuntimeError("OIDC email principal keys must be email addresses.")
+        email_key = email.strip().lower()
+        if "@" not in email_key or any(character.isspace() for character in email_key):
+            raise RuntimeError("OIDC email principal keys must be valid email addresses.")
+        if not isinstance(entry, dict):
+            raise RuntimeError("Each OIDC email principal must define tenant_id, subject, and role.")
+        tenant_id, subject, role = (
+            entry.get("tenant_id"), entry.get("subject"), entry.get("role")
+        )
+        if not isinstance(tenant_id, str) or not TENANT_ID_PATTERN.fullmatch(tenant_id):
+            raise RuntimeError("OIDC email principal tenant_id must be a valid tenant slug.")
+        if not isinstance(subject, str) or not subject.strip() or len(subject) > 128:
+            raise RuntimeError("OIDC email principal subject must contain 1 to 128 characters.")
+        if role not in ALLOWED_ROLES:
+            raise RuntimeError("OIDC email principal role must be admin, operator, reviewer, or viewer.")
+        if email_key in normalized:
+            raise RuntimeError("OIDC email principal addresses must be unique.")
+        normalized[email_key] = {
+            "tenant_id": tenant_id, "subject": subject.strip(), "role": role
+        }
+    return normalized
+
+
 def tenant_has_subject(tenant_id: str, subject: str) -> bool:
     """Return whether a principal subject is explicitly configured in this tenant."""
     api_key_match = any(
@@ -252,9 +290,10 @@ def validate_auth_configuration() -> dict[str, list[dict[str, str]]]:
             raise RuntimeError(
                 "KNOWLEDGEOPS_SESSION_SECRET must contain at least 32 characters when OIDC is enabled."
             )
-        if not configured_oidc_principals():
+        if not configured_oidc_principals() and not configured_oidc_email_principals():
             raise RuntimeError(
-                "Configure KNOWLEDGEOPS_OIDC_PRINCIPALS to map verified identities to tenant roles."
+                "Configure KNOWLEDGEOPS_OIDC_PRINCIPALS or "
+                "KNOWLEDGEOPS_OIDC_EMAIL_PRINCIPALS to map verified identities to tenant roles."
             )
     return keys
 
@@ -615,6 +654,11 @@ async def oidc_callback(request: Request):
             raise ValueError("The identity provider did not return a verified issuer and subject.")
         identity_key = issuer.rstrip("/") + "|" + subject_id
         principal = configured_oidc_principals().get(identity_key)
+        if principal is None:
+            email = userinfo.get("email")
+            email_verified = userinfo.get("email_verified") is True
+            if email_verified and isinstance(email, str):
+                principal = configured_oidc_email_principals().get(email.strip().lower())
         if principal is None:
             logger.warning("OIDC sign-in rejected for an unmapped issuer/subject.")
             raise HTTPException(status_code=403, detail="Your SSO identity is not authorized.")
