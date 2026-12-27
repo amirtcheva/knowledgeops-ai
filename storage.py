@@ -93,6 +93,15 @@ def _connect():
     return connection
 
 
+def check_database_connection():
+    """Verify that the active tenant database accepts a simple query."""
+    with _connect() as connection:
+        row = connection.execute("SELECT 1").fetchone()
+    if row is None:
+        raise RuntimeError("Database readiness check returned no result.")
+    return True
+
+
 def initialize_database():
     created_at_default = 'CURRENT_TIMESTAMP::text' if _uses_postgres() else 'CURRENT_TIMESTAMP'
     document_id_type = "BIGSERIAL PRIMARY KEY" if _uses_postgres() else "INTEGER PRIMARY KEY AUTOINCREMENT"
