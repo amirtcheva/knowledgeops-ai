@@ -18,7 +18,8 @@ from collections import Counter
 from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from starlette.middleware.sessions import SessionMiddleware
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -44,7 +45,7 @@ MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 MAX_TOTAL_UPLOAD_SIZE = 25 * 1024 * 1024
 MAX_FILES_PER_REQUEST = 10
 TENANT_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")
-PUBLIC_PATHS = {"/health", "/docs", "/openapi.json", "/redoc"}
+PUBLIC_PATHS = {"/health", "/docs", "/openapi.json", "/redoc", "/auth/login", "/auth/callback", "/auth/logout"}
 
 
 ALLOWED_ROLES = {"admin", "operator", "reviewer", "viewer"}
@@ -134,13 +135,101 @@ def required_permission(request: Request) -> str:
     return "read"
 
 
+def oidc_settings() -> dict[str, str] | None:
+    """Return complete OIDC client settings or reject a partial configuration."""
+    names = {
+        "discovery_url": "KNOWLEDGEOPS_OIDC_DISCOVERY_URL",
+        "client_id": "KNOWLEDGEOPS_OIDC_CLIENT_ID",
+        "client_secret": "KNOWLEDGEOPS_OIDC_CLIENT_SECRET",
+        "redirect_uri": "KNOWLEDGEOPS_OIDC_REDIRECT_URI",
+    }
+    values = {key: os.getenv(env_name, "").strip() for key, env_name in names.items()}
+    if not any(values.values()):
+        return None
+    if not all(values.values()):
+        missing = [names[key] for key, value in values.items() if not value]
+        raise RuntimeError("Incomplete OIDC configuration; missing " + ", ".join(missing))
+    if not values["discovery_url"].startswith("https://"):
+        raise RuntimeError("The OIDC discovery URL must use HTTPS.")
+    if not values["redirect_uri"].startswith("https://") and os.getenv(
+        "KNOWLEDGEOPS_ENVIRONMENT", "development"
+    ).lower() != "development":
+        raise RuntimeError("The OIDC redirect URI must use HTTPS outside development.")
+    return values
+
+
+def configured_oidc_principals() -> dict[str, dict[str, str]]:
+    """Map verified issuer/subject pairs to local tenant roles."""
+    raw = os.getenv("KNOWLEDGEOPS_OIDC_PRINCIPALS", "").strip()
+    if not raw:
+        return {}
+    try:
+        values = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("KNOWLEDGEOPS_OIDC_PRINCIPALS must be valid JSON.") from exc
+    if not isinstance(values, dict) or not values:
+        raise RuntimeError("KNOWLEDGEOPS_OIDC_PRINCIPALS must be a non-empty JSON object.")
+    normalized: dict[str, dict[str, str]] = {}
+    for identity, entry in values.items():
+        if not isinstance(identity, str) or "|" not in identity:
+            raise RuntimeError("OIDC principal keys must use the issuer|subject format.")
+        issuer, subject_id = identity.split("|", 1)
+        issuer = issuer.rstrip("/")
+        if not issuer.startswith("https://") or not subject_id.strip():
+            raise RuntimeError("OIDC principal keys need an HTTPS issuer and subject.")
+        if not isinstance(entry, dict):
+            raise RuntimeError("Each OIDC principal must define tenant_id, subject, and role.")
+        tenant_id, subject, role = (
+            entry.get("tenant_id"), entry.get("subject"), entry.get("role")
+        )
+        if not isinstance(tenant_id, str) or not TENANT_ID_PATTERN.fullmatch(tenant_id):
+            raise RuntimeError("OIDC principal tenant_id must be a valid tenant slug.")
+        if not isinstance(subject, str) or not subject.strip() or len(subject) > 128:
+            raise RuntimeError("OIDC principal subject must contain 1 to 128 characters.")
+        if role not in ALLOWED_ROLES:
+            raise RuntimeError("OIDC principal role must be admin, operator, reviewer, or viewer.")
+        normalized[issuer + "|" + subject_id] = {
+            "tenant_id": tenant_id, "subject": subject.strip(), "role": role
+        }
+    return normalized
+
+
+def get_oidc_client():
+    """Create an Authlib OIDC client; provider metadata and keys are fetched over HTTPS."""
+    settings = oidc_settings()
+    if settings is None:
+        raise RuntimeError("OIDC sign-in is not configured.")
+    from authlib.integrations.starlette_client import OAuth
+
+    oauth = OAuth()
+    oauth.register(
+        name="knowledgeops",
+        client_id=settings["client_id"],
+        client_secret=settings["client_secret"],
+        server_metadata_url=settings["discovery_url"],
+        client_kwargs={"scope": "openid email profile"},
+    )
+    return oauth.knowledgeops
+
+
 def validate_auth_configuration() -> dict[str, list[dict[str, str]]]:
     keys = configured_api_keys()
+    oidc = oidc_settings()
     environment = os.getenv("KNOWLEDGEOPS_ENVIRONMENT", "development").lower()
-    if not keys and environment != "development":
+    if environment != "development" and not keys and oidc is None:
         raise RuntimeError(
-            "Configure KNOWLEDGEOPS_API_KEYS before running outside development."
+            "Configure KNOWLEDGEOPS_API_KEYS or OIDC sign-in before running outside development."
         )
+    if oidc is not None:
+        secret = os.getenv("KNOWLEDGEOPS_SESSION_SECRET", "")
+        if len(secret) < 32:
+            raise RuntimeError(
+                "KNOWLEDGEOPS_SESSION_SECRET must contain at least 32 characters when OIDC is enabled."
+            )
+        if not configured_oidc_principals():
+            raise RuntimeError(
+                "Configure KNOWLEDGEOPS_OIDC_PRINCIPALS to map verified identities to tenant roles."
+            )
     return keys
 
 
@@ -149,6 +238,7 @@ app = FastAPI(
     description="Document ingestion, semantic retrieval, and grounded Q&A.",
     version="0.1.0",
 )
+
 
 origins = [
     origin.strip()
@@ -207,7 +297,27 @@ async def authenticate_tenant(request: Request, call_next):
 
     tenant_id = "default"
     principal = {"subject": "local-developer", "role": "admin"}
-    if keys:
+    auth_method = "development"
+    session_principal = request.session.get("principal") if hasattr(request, "session") else None
+    if session_principal is not None:
+        try:
+            tenant_id = session_principal["tenant_id"]
+            principal = {
+                "subject": session_principal["subject"],
+                "role": session_principal["role"],
+            }
+            if (
+                not TENANT_ID_PATTERN.fullmatch(tenant_id)
+                or principal["role"] not in ALLOWED_ROLES
+                or not principal["subject"]
+            ):
+                raise ValueError("Invalid session principal.")
+            auth_method = "oidc"
+        except (KeyError, TypeError, ValueError):
+            request.session.clear()
+            session_principal = None
+
+    if session_principal is None and keys:
         presented_key = request.headers.get("X-API-Key", "")
         matched = next(
             (
@@ -227,14 +337,22 @@ async def authenticate_tenant(request: Request, call_next):
             )
             return JSONResponse(
                 status_code=401,
-                content={"detail": "A valid X-API-Key header is required."},
+                content={"detail": "Sign in with SSO or provide a valid service API key."},
                 headers={**request_headers, "WWW-Authenticate": "ApiKey"},
             )
         tenant_id, entry = matched
         principal = {"subject": entry["subject"], "role": entry["role"]}
+        auth_method = "api_key"
+    elif session_principal is None and oidc_settings() is not None:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Sign-in required.", "login_url": "/auth/login"},
+            headers={**request_headers, "WWW-Authenticate": "Session"},
+        )
 
     request.state.tenant_id = tenant_id
     request.state.principal = principal
+    request.state.auth_method = auth_method
     token = storage.set_current_tenant(tenant_id)
     try:
         permission = required_permission(request)
@@ -314,6 +432,18 @@ async def authenticate_tenant(request: Request, call_next):
     finally:
         storage.reset_current_tenant(token)
 
+# Register sessions after the authentication middleware so the signed session
+# is present on request.scope before authenticate_tenant reads request.session.
+SESSION_SECRET = os.getenv("KNOWLEDGEOPS_SESSION_SECRET") or secrets.token_urlsafe(48)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    session_cookie="knowledgeops_session",
+    max_age=8 * 60 * 60,
+    same_site=os.getenv("KNOWLEDGEOPS_SESSION_SAME_SITE", "lax").lower(),
+    https_only=os.getenv("KNOWLEDGEOPS_ENVIRONMENT", "development").lower() != "development",
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -362,7 +492,7 @@ class WorkflowReviewRequest(BaseModel):
 def startup() -> None:
     validate_auth_configuration()
     rate_limit_settings()
-    if not configured_api_keys():
+    if not configured_api_keys() and oidc_settings() is None:
         logger.warning(
             "API authentication is disabled in development; bind the API to localhost only."
         )
@@ -380,13 +510,69 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": "knowledgeops-ai-api"}
 
 
+@app.get("/auth/login")
+async def oidc_login(request: Request):
+    """Start an OpenID Connect authorization-code flow with state and nonce validation."""
+    if oidc_settings() is None:
+        raise HTTPException(status_code=404, detail="OIDC sign-in is not configured.")
+    client = get_oidc_client()
+    return await client.authorize_redirect(
+        request, redirect_uri=oidc_settings()["redirect_uri"]
+    )
+
+
+@app.get("/auth/callback")
+async def oidc_callback(request: Request):
+    """Validate the OIDC response and map the verified issuer/subject to a tenant role."""
+    if oidc_settings() is None:
+        raise HTTPException(status_code=404, detail="OIDC sign-in is not configured.")
+    try:
+        client = get_oidc_client()
+        token = await client.authorize_access_token(request)
+        # Authlib validates the OIDC ID token signature, issuer, audience, expiry,
+        # and nonce, and exposes its verified claims as token["userinfo"].
+        userinfo = token.get("userinfo")
+        if not isinstance(userinfo, dict):
+            raise ValueError("The provider did not return verified OpenID Connect ID-token claims.")
+        metadata = await client.load_server_metadata()
+        issuer = metadata.get("issuer", "")
+        subject_id = userinfo.get("sub", "")
+        if not issuer or not subject_id:
+            raise ValueError("The identity provider did not return a verified issuer and subject.")
+        identity_key = issuer.rstrip("/") + "|" + subject_id
+        principal = configured_oidc_principals().get(identity_key)
+        if principal is None:
+            logger.warning("OIDC sign-in rejected for an unmapped issuer/subject.")
+            raise HTTPException(status_code=403, detail="Your SSO identity is not authorized.")
+        request.session.clear()
+        request.session["principal"] = principal
+        frontend_origin = os.getenv("KNOWLEDGEOPS_WEB_ORIGIN", "http://localhost:3000").rstrip("/")
+        if not frontend_origin.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+            raise RuntimeError("KNOWLEDGEOPS_WEB_ORIGIN must be an HTTPS origin outside development.")
+        return RedirectResponse(frontend_origin, status_code=303)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("OIDC callback failed")
+        raise HTTPException(status_code=401, detail="SSO sign-in could not be completed.") from exc
+
+
+@app.get("/auth/logout")
+async def oidc_logout(request: Request):
+    """Clear the local application session; provider-wide single logout is not implied."""
+    request.session.clear()
+    frontend_origin = os.getenv("KNOWLEDGEOPS_WEB_ORIGIN", "http://localhost:3000").rstrip("/")
+    return RedirectResponse(frontend_origin, status_code=303)
+
+
 @app.get("/auth/me")
 def current_principal(request: Request) -> dict[str, str]:
-    """Return the authenticated tenant and principal identity for the current API key."""
+    """Return the authenticated tenant and principal identity for the current request."""
     return {
         "tenant_id": request.state.tenant_id,
         "subject": request.state.principal["subject"],
         "role": request.state.principal["role"],
+        "auth_method": request.state.auth_method,
     }
 
 
