@@ -134,3 +134,20 @@ def test_unanswerable_case_does_not_pass_when_evidence_was_retrieved_even_if_mod
     assert report["results"][0]["abstained"] is False
     assert report["results"][0]["passed"] is False
     assert report["metrics"]["abstention_accuracy"] == 0.0
+
+
+def test_answerable_case_fails_when_only_irrelevant_sources_are_retrieved():
+    report = evaluate_answers(
+        [{
+            "question": "What does the security policy require?",
+            "relevant_sources": ["security.pdf"],
+            "required_facts": ["Use multi-factor authentication"],
+        }],
+        ["chunk"], ["other.pdf"], object(),
+        search_fn=lambda *args, **kwargs: [{"source": "other.pdf", "text": "Unrelated"}],
+        answer_fn=lambda *args, **kwargs: "Use multi-factor authentication. [Source: other.pdf]",
+    )
+
+    assert report["results"][0]["relevant_source_found"] is False
+    assert report["results"][0]["passed"] is False
+    assert report["metrics"]["relevant_source_hit_rate"] == 0.0
