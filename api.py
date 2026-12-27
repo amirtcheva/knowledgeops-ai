@@ -238,17 +238,6 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# The cookie contains only the mapped principal, never OIDC tokens. In production,
-# the secret is mandatory and cookies are marked Secure.
-SESSION_SECRET = os.getenv("KNOWLEDGEOPS_SESSION_SECRET") or secrets.token_urlsafe(48)
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=SESSION_SECRET,
-    session_cookie="knowledgeops_session",
-    max_age=8 * 60 * 60,
-    same_site=os.getenv("KNOWLEDGEOPS_SESSION_SAME_SITE", "lax").lower(),
-    https_only=os.getenv("KNOWLEDGEOPS_ENVIRONMENT", "development").lower() != "development",
-)
 
 origins = [
     origin.strip()
@@ -441,6 +430,18 @@ async def authenticate_tenant(request: Request, call_next):
         return response
     finally:
         storage.reset_current_tenant(token)
+
+# Register sessions after the authentication middleware so the signed session
+# is present on request.scope before authenticate_tenant reads request.session.
+SESSION_SECRET = os.getenv("KNOWLEDGEOPS_SESSION_SECRET") or secrets.token_urlsafe(48)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    session_cookie="knowledgeops_session",
+    max_age=8 * 60 * 60,
+    same_site=os.getenv("KNOWLEDGEOPS_SESSION_SAME_SITE", "lax").lower(),
+    https_only=os.getenv("KNOWLEDGEOPS_ENVIRONMENT", "development").lower() != "development",
+)
 
 app.add_middleware(
     CORSMiddleware,
