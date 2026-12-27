@@ -66,7 +66,7 @@ def test_evaluation_endpoint_persists_report(monkeypatch):
     monkeypatch.setattr(api, "initialize_database", lambda: None)
     monkeypatch.setattr(api, "load_documents", lambda *args, **kwargs: (["chunk"], ["policy.pdf"], object()))
     monkeypatch.setattr(api, "evaluate_retrieval", lambda *args, **kwargs: expected)
-    monkeypatch.setattr(api, "save_evaluation_run", lambda run: saved.update(run))
+    monkeypatch.setattr(api, "save_evaluation_run", lambda run, **kwargs: saved.update(run))
 
     from fastapi.testclient import TestClient
     with TestClient(api.app) as client:
