@@ -36,7 +36,9 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 | DELETE | `/documents/{filename}` | Delete a document |
 | POST | `/search` | Semantic search |
 | POST | `/ask` | Retrieve evidence and generate a grounded answer |
-| POST | `/workflows/research` | Run retrieval, grounded synthesis, citation review, and persist the execution trace |\n| GET | `/workflows/runs` | List recent workflow runs (supports `limit` and `offset`) |\n| GET | `/workflows/runs/{run_id}` | Retrieve a complete saved workflow execution |
+| POST | `/workflows/research` | Run retrieval, grounded synthesis, citation review, and persist the execution trace |
+| GET | `/workflows/runs` | List recent workflow runs (supports `limit` and `offset`) |
+| GET | `/workflows/runs/{run_id}` | Retrieve a complete saved workflow execution |
 
 ## Security status
 
