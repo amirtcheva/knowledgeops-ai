@@ -108,13 +108,19 @@ def initialize_database():
             )
         """)
         if _uses_postgres():
-            connection.execute(
-                "ALTER TABLE documents ADD COLUMN IF NOT EXISTS embedding_vector vector(384)"
-            )
-            connection.execute(
-                "UPDATE documents SET embedding_vector = embedding::vector(384) "
-                "WHERE embedding_vector IS NULL AND embedding IS NOT NULL"
-            )
+            vector_column_exists = connection.execute(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = 'documents' "
+                "AND column_name = 'embedding_vector'"
+            ).fetchone()
+            if vector_column_exists is None:
+                connection.execute(
+                    "ALTER TABLE documents ADD COLUMN embedding_vector vector(384)"
+                )
+                connection.execute(
+                    "UPDATE documents SET embedding_vector = embedding::vector(384) "
+                    "WHERE embedding_vector IS NULL AND embedding IS NOT NULL"
+                )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_documents_embedding_vector "
                 "ON documents USING hnsw (embedding_vector vector_cosine_ops)"
