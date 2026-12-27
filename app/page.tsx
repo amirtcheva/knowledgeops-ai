@@ -10,7 +10,6 @@ import {
 type DocumentItem = { filename: string; chunk_count: number };
 type SearchResult = { source?: string; text?: string; score?: number };
 type ApiDocumentResponse = { documents: DocumentItem[]; total_documents: number; total_chunks: number };
-type AskResponse = { answer: string; sources: SearchResult[] };
 type ChatTurn = { question: string; answer: string; sources: SearchResult[] };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
@@ -140,25 +139,81 @@ export default function Home() {
     event.preventDefault();
     if (!question.trim()) return;
     setBusy(true); setError(""); setNotice("");
+    const currentQuestion = question.trim();
+    const history = conversation.flatMap((turn) => [
+      { role: "user" as const, content: turn.question },
+      { role: "assistant" as const, content: turn.answer }
+    ]).slice(-12);
+
     try {
-      const history = conversation.flatMap((turn) => [
-        { role: "user" as const, content: turn.question },
-        { role: "assistant" as const, content: turn.answer }
-      ]).slice(-12);
-      const currentQuestion = question.trim();
-      const result = await request<AskResponse>("/ask", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+      const response = await fetch(`${API_BASE}/ask/stream`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: currentQuestion, conversation_history: history })
       });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.detail || `Request failed (${response.status})`);
+      }
+      if (!response.body) throw new Error("Streaming is not supported by this browser.");
+
       setConversation((previous) => [...previous, {
-        question: currentQuestion,
-        answer: result.answer,
-        sources: result.sources || []
+        question: currentQuestion, answer: "", sources: []
       }]);
       setQuestion("");
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let streamError = "";
+      let receivedDone = false;
+
+      const processFrame = (frame: string) => {
+        const data = frame.split("\\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trim())
+          .join("\\n");
+        if (!data) return;
+        const event = JSON.parse(data) as {
+          event: "token" | "done" | "error";
+          token?: string;
+          sources?: SearchResult[];
+          message?: string;
+        };
+        if (event.event === "token" && event.token) {
+          setConversation((previous) => previous.map((turn, index) =>
+            index === previous.length - 1
+              ? { ...turn, answer: turn.answer + event.token }
+              : turn
+          ));
+        } else if (event.event === "done") {
+          receivedDone = true;
+          setConversation((previous) => previous.map((turn, index) =>
+            index === previous.length - 1
+              ? { ...turn, sources: event.sources || [] }
+              : turn
+          ));
+        } else if (event.event === "error") {
+          streamError = event.message || "The assistant could not finish the response.";
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        const frames = buffer.split("\\n\\n");
+        buffer = frames.pop() || "";
+        frames.forEach(processFrame);
+        if (done) break;
+      }
+      if (buffer.trim()) processFrame(buffer);
+      if (streamError) throw new Error(streamError);
+      if (!receivedDone) throw new Error("The response stream ended unexpectedly.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The assistant could not answer.");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function deleteDocument(filename: string) {
