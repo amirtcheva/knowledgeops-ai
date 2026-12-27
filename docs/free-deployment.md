@@ -4,19 +4,18 @@ This guide deploys KnowledgeOps AI without a monthly hosting charge using Render
 
 ## Deployment layout
 
-- **Frontend:** Render Static Site, built from the existing Next.js app using static export.
-- **API:** Render Free Docker Web Service, using the existing FastAPI application.
+- **Frontend:** Next.js static export, served directly by Nginx inside the Render container.
+- **API:** FastAPI, running behind Nginx in the same Render container.
 - **Database:** Neon Free PostgreSQL with the `pgvector` extension.
 - **Authentication:** Google OpenID Connect.
 - **Rate limiting:** the application's in-memory sliding-window limiter. Redis is intentionally omitted for the single-instance free deployment; counters reset when the API sleeps or restarts.
 - **Answer generation:** Groq API Free tier. Model availability and quotas vary; check the current limits in your Groq console.
 
-Both Render services use `onrender.com` subdomains. They are different origins for CORS, but same-site for browser cookie rules. The API keeps its HttpOnly session cookie on the API subdomain; the frontend sends credentialed requests to that same API subdomain. The configured `SameSite=Lax` cookie can therefore be used without relying on third-party cookies.
+The frontend and API share one `onrender.com` origin. This is intentional: `onrender.com` is on the Public Suffix List, so separate Render service subdomains must not be assumed to share browser cookies. Nginx serves the frontend at `/` and strips the `/api` prefix before forwarding requests to FastAPI. The API therefore sets its HttpOnly session cookie on the same origin the browser uses for the frontend, with `SameSite=Lax`; no cross-origin or third-party-cookie workaround is needed.
 
 ## Free-tier constraints
 
-- Render Static Sites have no monthly compute charge. Builds and traffic use workspace allowances.
-- Render Free Web Services use 512 MB RAM, spin down after 15 minutes without inbound traffic, and can take about a minute to wake. Render provides 750 free instance-hours per workspace each month; keep only this one free web service in the workspace if you want to stay within that allowance.
+- The single Render Free Docker Web Service uses 512 MB RAM, spins down after 15 minutes without inbound traffic, and can take about a minute to wake. Render provides 750 free instance-hours per workspace each month.
 - Neon Free currently includes 1 GB of database storage, 100 compute-hours per project each month, and 5 GB of egress. Its compute scales to zero after five minutes of inactivity. The project and stored data do not expire after 30 days.
 - Groq Free has model-specific request and token limits. Calls stop working when a limit is reached; they do not automatically become paid usage unless you upgrade the Groq account.
 - Free tiers are intended for prototypes and personal projects, not a production availability guarantee. Check provider dashboards for current quotas before relying on them.
@@ -34,7 +33,7 @@ Both Render services use `onrender.com` subdomains. They are different origins f
 2. Create an OAuth client ID of type **Web application**.
 3. Add this exact Authorized redirect URI:
 
-   `https://knowledgeops-ai-api.onrender.com/auth/callback`
+   `https://knowledgeops-ai.onrender.com/api/auth/callback`
 
 4. Copy the OAuth client ID and client secret. They belong in the Render API environment, not in the frontend.
 
@@ -64,13 +63,13 @@ Groq's free limits are model-specific and can change. Review [Groq's current rat
 
    - `GROQ_API_KEY`: the Groq API key.
 4. Render generates `KNOWLEDGEOPS_SESSION_SECRET` automatically. Do not replace it with a short or reusable password.
-5. Deploy both services. The blueprint sets the API callback, CORS origin, frontend origin, and frontend API base URL to the matching Render service URLs.
+5. Deploy the single service. The blueprint sets the API callback, CORS origin, and frontend origin to the same Render URL. Nginx routes `/api/*` to FastAPI and serves the static frontend for all other paths.
 
 The expected URLs are:
 
-- Frontend: [https://knowledgeops-ai-web.onrender.com](https://knowledgeops-ai-web.onrender.com)
-- API health: [https://knowledgeops-ai-api.onrender.com/health](https://knowledgeops-ai-api.onrender.com/health)
-- API readiness: [https://knowledgeops-ai-api.onrender.com/ready](https://knowledgeops-ai-api.onrender.com/ready)
+- Frontend: [https://knowledgeops-ai.onrender.com](https://knowledgeops-ai.onrender.com)
+- API health: [https://knowledgeops-ai.onrender.com/api/health](https://knowledgeops-ai.onrender.com/api/health)
+- API readiness: [https://knowledgeops-ai.onrender.com/api/ready](https://knowledgeops-ai.onrender.com/api/ready)
 
 ## 5. Seed the fictional demo corpus
 
@@ -88,15 +87,15 @@ Run the command from the repository root. The seed script creates embeddings loc
 
 1. Open the frontend URL and select **Sign in with SSO**.
 2. Sign in with the Google account whose exact email is present in `KNOWLEDGEOPS_OIDC_EMAIL_PRINCIPALS`.
-3. Confirm the API returns `{"status":"ok"}` at `/health` and a ready response at `/ready`.
+3. Confirm the API returns `{"status":"ok"}` at `/api/health` and a ready response at `/api/ready`.
 4. Confirm the demo documents appear, then try a grounded question and inspect its cited sources.
 5. Upload a small PDF or TXT file and confirm it appears after refreshing the page.
 
-If login fails, verify the callback URI exactly matches the Google OAuth client, the email is verified in Google's ID token, and the email allowlist JSON is valid. If browser requests fail, verify `CORS_ORIGINS` and `KNOWLEDGEOPS_WEB_ORIGIN` exactly match the frontend origin.
+If login fails, verify the callback URI exactly matches the Google OAuth client, the email is verified in Google's ID token, and the email allowlist JSON is valid. If browser requests fail, verify `CORS_ORIGINS` and `KNOWLEDGEOPS_WEB_ORIGIN` exactly match `https://knowledgeops-ai.onrender.com`.
 
 ## Operational notes
 
-- The first request after 15 minutes of API inactivity can take about a minute. The first embedding operation can also download the FastEmbed model, so allow extra time for the first upload.
+- The first request after 15 minutes of service inactivity can take about a minute. The first embedding operation can also download the FastEmbed model, so allow extra time for the first upload. The free instance's 512 MB memory limit is tight for an AI API; watch Render memory metrics and treat an out-of-memory restart as a signal to reduce workload or move to a paid instance.
 - Render's free service filesystem is ephemeral. Persistent application data belongs in Neon, not in the API container.
 - The in-memory rate limiter is suitable only for this single-instance demo. Its counters reset on restarts and are not shared across multiple API instances.
 - Keep database credentials, Google client secrets, the session secret, and Groq API keys in provider environment-variable settings. Never commit real values.

@@ -22,3 +22,5 @@ jobs:
         run: docker compose build
       - name: Build production application images
         run: docker compose -f docker-compose.production.yml build
+      - name: Build single-origin Render image
+        run: docker build -f Dockerfile.render -t knowledgeops-ai-render .

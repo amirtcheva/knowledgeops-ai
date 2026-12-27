@@ -1,14 +1,12 @@
 services:
-  # The API is the only always-running compute service. Free instances sleep
-  # after inactivity; the static frontend does not consume instance hours.
   - type: web
-    name: knowledgeops-ai-api
+    name: knowledgeops-ai
     runtime: docker
     plan: free
     region: oregon
-    dockerfilePath: ./Dockerfile.api
+    dockerfilePath: ./Dockerfile.render
     dockerContext: .
-    healthCheckPath: /ready
+    healthCheckPath: /api/ready
     envVars:
       - key: KNOWLEDGEOPS_ENVIRONMENT
         value: production
@@ -23,7 +21,7 @@ services:
       - key: KNOWLEDGEOPS_OIDC_CLIENT_SECRET
         sync: false
       - key: KNOWLEDGEOPS_OIDC_REDIRECT_URI
-        value: https://knowledgeops-ai-api.onrender.com/auth/callback
+        value: https://knowledgeops-ai.onrender.com/api/auth/callback
       - key: KNOWLEDGEOPS_OIDC_EMAIL_PRINCIPALS
         sync: false
       - key: KNOWLEDGEOPS_SESSION_SECRET
@@ -31,20 +29,8 @@ services:
       - key: KNOWLEDGEOPS_SESSION_SAME_SITE
         value: lax
       - key: KNOWLEDGEOPS_WEB_ORIGIN
-        value: https://knowledgeops-ai-web.onrender.com
+        value: https://knowledgeops-ai.onrender.com
       - key: CORS_ORIGINS
-        value: https://knowledgeops-ai-web.onrender.com
+        value: https://knowledgeops-ai.onrender.com
       - key: GROQ_API_KEY
         sync: false
-
-  - type: web
-    name: knowledgeops-ai-web
-    runtime: static
-    region: oregon
-    buildCommand: npm install && npm run build
-    staticPublishPath: ./out
-    envVars:
-      - key: NEXT_OUTPUT_MODE
-        value: export
-      - key: NEXT_PUBLIC_API_BASE_URL
-        value: https://knowledgeops-ai-api.onrender.com
