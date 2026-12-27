@@ -512,7 +512,7 @@ export default function Home() {
               <input value={accessSubject} onChange={(event) => setAccessSubject(event.target.value)} placeholder="Principal subject" className="min-w-0 flex-1 rounded-lg border border-line bg-white px-3 py-2 text-xs outline-none focus:border-forest" />
               <select value={accessLevel} onChange={(event) => setAccessLevel(event.target.value as "read" | "write")} className="rounded-lg border border-line bg-white px-3 py-2 text-xs">
                 <option value="read">Can read</option>
-                <option value="write">Can edit and share</option>
+                <option value="write">Can manage and share</option>
               </select>
               <button onClick={() => void grantDocumentAccess()} disabled={accessLoading || !accessSubject.trim()} className="rounded-lg bg-forest px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Share</button>
             </div>
