@@ -251,10 +251,14 @@ async def authenticate_tenant(request: Request, call_next):
 
         settings = rate_limit_settings()
         expensive_paths = {
-            "/ask", "/ask/stream", "/workflows/research",
-            "/evaluations/run", "/documents",
+            "/ask", "/ask/stream", "/workflows/research", "/evaluations/run",
         }
-        bucket = "expensive" if request.url.path in expensive_paths else "general"
+        is_expensive = (
+            request.method == "POST" and (
+                request.url.path in expensive_paths or request.url.path == "/documents"
+            )
+        )
+        bucket = "expensive" if is_expensive else "general"
         limit = settings["expensive_limit"] if bucket == "expensive" else settings["general_limit"]
         decision = rate_limiter.check(
             f"{tenant_id}:{principal['subject']}:{bucket}",
