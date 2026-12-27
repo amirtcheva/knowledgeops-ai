@@ -7,7 +7,7 @@ An AI-powered knowledge operations platform evolving from a document RAG assista
 - **Knowledge engine:** Python document extraction, chunking, embeddings, semantic retrieval, and grounded answer generation.
 - **Persistence:** isolated SQLite database files per tenant (initial development storage).
 - **API:** FastAPI endpoints for health, document ingestion, document listing/deletion, semantic search, and Q&A.
-- **Legacy UI:** Streamlit remains available while the React + TypeScript frontend is developed.
+- **Legacy UI:** Streamlit remains available for local development only; it exits when `KNOWLEDGEOPS_ENVIRONMENT` is not `development`.
 
 ## Run locally
 
@@ -120,7 +120,7 @@ Open `/agents/evaluations` from Agent Operations to run retrieval, answer-qualit
 
 The API now supports tenant-scoped API-key authentication and separate local SQLite files per tenant. Production-mode startup fails if API keys are missing; the unauthenticated default-tenant mode is limited to local development. API keys are compared without storing them in the database, and request tenant context is isolated across concurrent requests.
 
-This is a security foundation, not a production security certification. API keys identify tenants rather than individual users. Per-user identity, roles, per-document permissions, authenticated reviewer identity, rate limiting, centralized secret rotation, shared production database controls, and production-grade audit logging remain outstanding. The frontend's `NEXT_PUBLIC_API_KEY` is browser-visible and must only be used for local development. Do not expose the current deployment publicly until a server-side identity/session layer or trusted gateway and the remaining production controls are in place. Do not commit API keys or local database files.
+This is a security foundation, not a production security certification. The legacy Streamlit UI is disabled outside development because it accesses the default tenant's storage directly. API keys identify tenants rather than individual users. Per-user identity, roles, per-document permissions, authenticated reviewer identity, rate limiting, centralized secret rotation, shared production database controls, and production-grade audit logging remain outstanding. The frontend's `NEXT_PUBLIC_API_KEY` is browser-visible and must only be used for local development. Do not expose the current deployment publicly until a server-side identity/session layer or trusted gateway and the remaining production controls are in place. Do not commit API keys or local database files.
 
 ## Roadmap
 
