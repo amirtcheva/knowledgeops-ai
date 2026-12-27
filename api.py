@@ -22,6 +22,7 @@ from vector_store import create_embeddings, search_documents
 
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_SIZE = 10 * 1024 * 1024
+MAX_TOTAL_UPLOAD_SIZE = 25 * 1024 * 1024
 MAX_FILES_PER_REQUEST = 10
 
 
@@ -99,6 +100,7 @@ async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, Any
     chunks: list[str] = []
     sources: list[str] = []
     accepted_files: list[str] = []
+    total_upload_bytes = 0
 
     for upload in files:
         filename = (upload.filename or "").strip()
@@ -114,6 +116,12 @@ async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, Any
             raise HTTPException(
                 status_code=413,
                 detail=f"{filename} exceeds the 10 MB upload limit.",
+            )
+        total_upload_bytes += len(raw)
+        if total_upload_bytes > MAX_TOTAL_UPLOAD_SIZE:
+            raise HTTPException(
+                status_code=413,
+                detail="Combined upload size exceeds the 25 MB request limit.",
             )
         if not raw:
             continue
