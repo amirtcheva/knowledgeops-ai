@@ -29,6 +29,11 @@ def test_research_workflow_plans_queries_retrieves_and_deduplicates_evidence(mon
         "generate_answer",
         lambda *args, **kwargs: "Employees must use MFA. [Source: security-policy.pdf]",
     )
+    monkeypatch.setattr(agent_workflows, "review_answer_grounding", lambda *args: {
+        "verdict": "supported", "supported_claims": ["Employees must use MFA."],
+        "unsupported_claims": [], "uncertain_claims": [], "reasoning": "The evidence states this.",
+        "model": "test-judge",
+    })
 
     result = run_research_workflow(
         "What are the credential controls?", ["chunk"], ["security-policy.pdf"], object()
@@ -41,7 +46,7 @@ def test_research_workflow_plans_queries_retrieves_and_deduplicates_evidence(mon
     assert result["metrics"]["search_queries"] == 2
     assert result["status"] == "completed"
     assert [stage["name"] for stage in result["stages"]] == [
-        "planning", "research", "synthesis", "quality_review"
+        "planning", "research", "synthesis", "quality_review", "grounding_review"
     ]
 
 
@@ -162,6 +167,11 @@ def test_research_workflow_runs_one_adaptive_search_pass_when_initial_retrieval_
         "generate_answer",
         lambda *args, **kwargs: "Records are retained for seven years. [Source: retention-policy.pdf]",
     )
+    monkeypatch.setattr(agent_workflows, "review_answer_grounding", lambda *args: {
+        "verdict": "supported", "supported_claims": ["Records are retained for seven years."],
+        "unsupported_claims": [], "uncertain_claims": [], "reasoning": "The evidence states this.",
+        "model": "test-judge",
+    })
 
     result = run_research_workflow(
         "How long are records retained?", ["chunk"], ["retention-policy.pdf"], object()
@@ -176,3 +186,55 @@ def test_research_workflow_runs_one_adaptive_search_pass_when_initial_retrieval_
     assert result["status"] == "completed"
     assert "adaptive_planning" in [stage["name"] for stage in result["stages"]]
     assert "adaptive_research" in [stage["name"] for stage in result["stages"]]
+
+
+
+def test_research_workflow_flags_unsupported_claims_from_grounding_reviewer(monkeypatch):
+    evidence = [{"source": "security-policy.pdf", "text": "Use MFA.", "score": 0.91}]
+    _planned(monkeypatch)
+    monkeypatch.setattr(agent_workflows, "search_documents", lambda *args, **kwargs: evidence)
+    monkeypatch.setattr(
+        agent_workflows, "generate_answer",
+        lambda *args, **kwargs: "Use MFA and rotate keys weekly. [Source: security-policy.pdf]",
+    )
+    monkeypatch.setattr(agent_workflows, "review_answer_grounding", lambda *args: {
+        "verdict": "unsupported",
+        "supported_claims": ["Use MFA."],
+        "unsupported_claims": ["Rotate keys weekly."],
+        "uncertain_claims": [],
+        "reasoning": "The evidence mentions MFA but not key rotation.",
+        "model": "test-judge",
+    })
+
+    result = run_research_workflow(
+        "What controls are required?", ["chunk"], ["security-policy.pdf"], object()
+    )
+
+    assert result["status"] == "needs_review"
+    assert result["quality"]["passed"] is False
+    assert result["quality"]["grounding_review"]["verdict"] == "unsupported"
+    assert result["quality"]["grounding_review"]["unsupported_claims"] == ["Rotate keys weekly."]
+    assert result["stages"][-1]["name"] == "grounding_review"
+    assert result["stages"][-1]["status"] == "needs_review"
+
+
+def test_research_workflow_fails_closed_when_grounding_reviewer_is_unavailable(monkeypatch):
+    evidence = [{"source": "security-policy.pdf", "text": "Use MFA.", "score": 0.91}]
+    _planned(monkeypatch)
+    monkeypatch.setattr(agent_workflows, "search_documents", lambda *args, **kwargs: evidence)
+    monkeypatch.setattr(
+        agent_workflows, "generate_answer",
+        lambda *args, **kwargs: "Use MFA. [Source: security-policy.pdf]",
+    )
+    monkeypatch.setattr(
+        agent_workflows, "review_answer_grounding",
+        lambda *args: (_ for _ in ()).throw(RuntimeError("provider unavailable")),
+    )
+
+    result = run_research_workflow(
+        "What is required?", ["chunk"], ["security-policy.pdf"], object()
+    )
+
+    assert result["status"] == "needs_review"
+    assert result["quality"]["grounding_review"]["verdict"] == "unavailable"
+    assert result["stages"][-1]["status"] == "fallback"
