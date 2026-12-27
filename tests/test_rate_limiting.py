@@ -85,5 +85,9 @@ def test_api_limits_are_per_principal_and_expensive_routes_have_separate_budget(
     assert alice_expensive_first.status_code == 409
     assert alice_expensive_blocked.status_code == 429
 
-    events = storage.list_audit_events(limit=20, offset=0, subject="alice")
+    token = storage.set_current_tenant("tenant-a")
+    try:
+        events = storage.list_audit_events(limit=20, offset=0, subject="alice")
+    finally:
+        storage.reset_current_tenant(token)
     assert any(event["status_code"] == 429 for event in events)
