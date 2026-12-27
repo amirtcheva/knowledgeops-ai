@@ -169,10 +169,10 @@ export default function Home() {
       let receivedDone = false;
 
       const processFrame = (frame: string) => {
-        const data = frame.split("\\n")
+        const data = frame.split("\n")
           .filter((line) => line.startsWith("data:"))
           .map((line) => line.slice(5).trim())
-          .join("\\n");
+          .join("\n");
         if (!data) return;
         const event = JSON.parse(data) as {
           event: "token" | "done" | "error";
@@ -201,7 +201,7 @@ export default function Home() {
       while (true) {
         const { value, done } = await reader.read();
         buffer += decoder.decode(value, { stream: !done });
-        const frames = buffer.split("\\n\\n");
+        const frames = buffer.split("\n\n");
         buffer = frames.pop() || "";
         frames.forEach(processFrame);
         if (done) break;
