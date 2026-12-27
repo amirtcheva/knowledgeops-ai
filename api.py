@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import io
 import os
+import logging
 from collections import Counter
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,6 +19,11 @@ from document_processor import chunk_text, extract_text
 from rag import generate_answer
 from storage import delete_document, initialize_database, load_documents, save_documents
 from vector_store import create_embeddings, search_documents
+
+logger = logging.getLogger(__name__)
+MAX_UPLOAD_SIZE = 10 * 1024 * 1024
+MAX_FILES_PER_REQUEST = 10
+
 
 app = FastAPI(
     title="KnowledgeOps AI API",
@@ -46,9 +52,16 @@ class SearchRequest(BaseModel):
     top_k: int = Field(default=4, ge=1, le=10)
 
 
+class ConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
-    conversation_history: list[dict[str, str]] = Field(default_factory=list)
+    conversation_history: list[ConversationMessage] = Field(
+        default_factory=list, max_length=12
+    )
 
 
 @app.on_event("startup")
@@ -77,18 +90,31 @@ def list_documents() -> dict[str, Any]:
 
 @app.post("/documents")
 async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    if len(files) > MAX_FILES_PER_REQUEST:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload at most {MAX_FILES_PER_REQUEST} files per request.",
+        )
+
     chunks: list[str] = []
     sources: list[str] = []
     accepted_files: list[str] = []
 
     for upload in files:
-        filename = upload.filename or "unnamed"
+        filename = (upload.filename or "").strip()
+        if not filename or filename in {".", ".."} or "/" in filename or "\\" in filename:
+            raise HTTPException(status_code=400, detail="Invalid filename.")
         if not filename.lower().endswith((".pdf", ".txt")):
             raise HTTPException(
                 status_code=415,
                 detail=f"Unsupported file type: {filename}. Upload PDF or TXT files.",
             )
-        raw = await upload.read()
+        raw = await upload.read(MAX_UPLOAD_SIZE + 1)
+        if len(raw) > MAX_UPLOAD_SIZE:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{filename} exceeds the 10 MB upload limit.",
+            )
         if not raw:
             continue
         file_like = io.BytesIO(raw)
@@ -96,8 +122,9 @@ async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, Any
         try:
             extracted = extract_text(file_like)
         except Exception as exc:
+            logger.exception("Document extraction failed for %s", filename)
             raise HTTPException(
-                status_code=422, detail=f"Could not process {filename}: {exc}"
+                status_code=422, detail=f"Could not process {filename}."
             ) from exc
         file_chunks = chunk_text(extracted)
         if file_chunks:
@@ -112,7 +139,8 @@ async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, Any
         embeddings = create_embeddings(chunks)
         save_documents(chunks, sources, embeddings)
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Document indexing failed: {exc}") from exc
+        logger.exception("Document indexing failed")
+        raise HTTPException(status_code=503, detail="Document indexing failed.") from exc
 
     return {
         "message": "Documents indexed successfully.",
@@ -141,7 +169,8 @@ def search(request: SearchRequest) -> dict[str, Any]:
             top_k=request.top_k,
         )
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Search failed: {exc}") from exc
+        logger.exception("Semantic search failed")
+        raise HTTPException(status_code=503, detail="Search failed.") from exc
     return {"results": results}
 
 
@@ -158,8 +187,12 @@ def ask(request: AskRequest) -> dict[str, Any]:
             answer = "I cannot find sufficient evidence in the uploaded documents."
         else:
             answer = generate_answer(
-                request.question, results, request.conversation_history
+                request.question,
+                results,
+                [message.model_dump() if hasattr(message, "model_dump") else message.dict()
+                 for message in request.conversation_history],
             )
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Answer generation failed: {exc}") from exc
+        logger.exception("Answer generation failed")
+        raise HTTPException(status_code=503, detail="Answer generation failed.") from exc
     return {"answer": answer, "sources": results}
