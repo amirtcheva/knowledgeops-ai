@@ -72,3 +72,17 @@ def test_api_key_configuration_validates_tenant_ids_and_secret_length(monkeypatc
         assert "at least 32 characters" in str(exc)
     else:
         raise AssertionError("Weak API keys must be rejected.")
+
+
+
+def test_api_key_configuration_rejects_shared_secrets(monkeypatch):
+    monkeypatch.setenv(
+        "KNOWLEDGEOPS_API_KEYS",
+        json.dumps({"tenant-a": "x" * 40, "tenant-b": "x" * 40}),
+    )
+    try:
+        api.configured_api_keys()
+    except RuntimeError as exc:
+        assert "unique API key" in str(exc)
+    else:
+        raise AssertionError("Tenant API keys must be unique.")
