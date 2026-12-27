@@ -36,16 +36,16 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 | DELETE | `/documents/{filename}` | Delete a document |
 | POST | `/search` | Semantic search |
 | POST | `/ask` | Retrieve evidence and generate a grounded answer |
-| POST | `/workflows/research` | Run retrieval, grounded synthesis, and citation quality review |
+| POST | `/workflows/research` | Run retrieval, grounded synthesis, citation review, and persist the execution trace |\n| GET | `/workflows/runs` | List recent workflow runs (supports `limit` and `offset`) |\n| GET | `/workflows/runs/{run_id}` | Retrieve a complete saved workflow execution |
 
 ## Security status
 
-This is an early local-development API. It does **not** yet implement authentication, tenant isolation, per-document authorization, upload size limits, or production-grade audit logging. Do not expose it to the public internet until those controls are implemented. Do not commit API keys or local database files.
+This is an early local-development API. It does **not** yet implement authentication, tenant isolation, per-document authorization, or production-grade audit logging. Upload size and file-count limits are enforced, but they are not a substitute for broader production controls. Do not expose it to the public internet until the missing controls are implemented. Do not commit API keys or local database files.
 
 ## Roadmap
 
 1. Extract and expose the existing knowledge engine through a stable API.
 2. Build the React + TypeScript application.
-3. Expand the research workflow with persisted run history, richer agent orchestration, and human approvals.
+3. Expand the research workflow with richer agent orchestration, human approvals, and durable run history.
 4. Move persistence to PostgreSQL/pgvector and introduce authentication, authorization, and tenant isolation.
 5. Add evaluation, tracing, and deployment automation.
