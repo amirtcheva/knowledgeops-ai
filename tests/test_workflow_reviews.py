@@ -58,7 +58,7 @@ def test_completed_run_cannot_receive_human_review(tmp_path, monkeypatch):
 def test_review_api_lists_pending_and_records_decision(monkeypatch):
     monkeypatch.setattr(api, "initialize_database", lambda: None)
     run = _run()
-    monkeypatch.setattr(api, "get_workflow_run", lambda run_id: run if run_id == "run-1" else None)
+    monkeypatch.setattr(api, "get_workflow_run", lambda run_id, **kwargs: run if run_id == "run-1" else None)
     monkeypatch.setattr(api, "list_pending_workflow_reviews", lambda limit, offset: [run])
     saved = {}
     monkeypatch.setattr(
@@ -89,7 +89,7 @@ def test_review_api_lists_pending_and_records_decision(monkeypatch):
 
 def test_review_api_rejects_missing_or_non_reviewable_runs(monkeypatch):
     monkeypatch.setattr(api, "initialize_database", lambda: None)
-    monkeypatch.setattr(api, "get_workflow_run", lambda run_id: None if run_id == "missing" else _run(status="completed"))
+    monkeypatch.setattr(api, "get_workflow_run", lambda run_id, **kwargs: None if run_id == "missing" else _run(status="completed"))
 
     with TestClient(api.app) as client:
         missing = client.post("/workflows/runs/missing/review", json={"decision": "approved"})
