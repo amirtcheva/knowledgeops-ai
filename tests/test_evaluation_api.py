@@ -111,7 +111,7 @@ def test_grounding_evaluation_endpoint_does_not_require_indexed_documents(monkey
     )
     monkeypatch.setattr(api, "evaluate_grounding", lambda cases: expected)
     saved = {}
-    monkeypatch.setattr(api, "save_evaluation_run", lambda run: saved.update(run))
+    monkeypatch.setattr(api, "save_evaluation_run", lambda run, **kwargs: saved.update(run))
 
     with TestClient(api.app) as client:
         response = client.post("/evaluations/run", json={
