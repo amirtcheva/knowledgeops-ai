@@ -15,6 +15,8 @@ const API_KEY = process.env.NEXT_PUBLIC_API_KEY || "";
 export default function AuthControls() {
   const [principal, setPrincipal] = useState<Principal | null>(null);
   const [checked, setChecked] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [actionError, setActionError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -41,6 +43,25 @@ export default function AuthControls() {
     return () => { cancelled = true; };
   }, []);
 
+  async function signOut() {
+    setSigningOut(true);
+    setActionError("");
+    try {
+      const headers = new Headers();
+      if (API_KEY) headers.set("X-API-Key", API_KEY);
+      const response = await fetch(`${API_BASE}/auth/logout`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Could not sign out.");
+      window.location.assign(window.location.origin);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not sign out.");
+      setSigningOut(false);
+    }
+  }
+
   if (!checked) return <span className="h-8 w-20 animate-pulse rounded-lg bg-[#f1f4f1]" />;
 
   if (!principal) {
@@ -58,12 +79,14 @@ export default function AuthControls() {
     return (
       <div className="flex items-center gap-2">
         <span className="hidden text-[10px] text-[#718076] sm:inline">{principal.subject} · {principal.role}</span>
-        <a
-          href={`${API_BASE}/auth/logout`}
-          className="rounded-lg border border-[#e3e9e3] px-3 py-2 text-xs font-semibold text-[#526157] hover:bg-[#f7faf7]"
+        <button
+          onClick={() => void signOut()}
+          disabled={signingOut}
+          className="rounded-lg border border-[#e3e9e3] px-3 py-2 text-xs font-semibold text-[#526157] hover:bg-[#f7faf7] disabled:opacity-50"
         >
-          Sign out
-        </a>
+          {signingOut ? "Signing out…" : "Sign out"}
+        </button>
+        {actionError && <span role="alert" className="text-[10px] text-red-600">{actionError}</span>}
       </div>
     );
   }
