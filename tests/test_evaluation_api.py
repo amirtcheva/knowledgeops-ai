@@ -94,3 +94,58 @@ def test_evaluation_validates_type_and_dataset_size():
 
     assert invalid_type.status_code == 422
     assert empty_cases.status_code == 422
+
+
+def test_grounding_evaluation_endpoint_does_not_require_indexed_documents(monkeypatch):
+    expected = {
+        "dataset_size": 1,
+        "metrics": {"accuracy": 1.0},
+        "results": [{"id": "grounding-1", "passed": True}],
+        "evaluation_scope": "llm_grounding_judge_agreement",
+        "notes": [],
+    }
+    monkeypatch.setattr(api, "initialize_database", lambda: None)
+    monkeypatch.setattr(
+        api, "load_documents",
+        lambda: (_ for _ in ()).throw(AssertionError("grounding evaluation must not load the corpus")),
+    )
+    monkeypatch.setattr(api, "evaluate_grounding", lambda cases: expected)
+    saved = {}
+    monkeypatch.setattr(api, "save_evaluation_run", lambda run: saved.update(run))
+
+    with TestClient(api.app) as client:
+        response = client.post("/evaluations/run", json={
+            "evaluation_type": "grounding",
+            "cases": [{
+                "question": "What is required?",
+                "answer": "Use MFA.",
+                "evidence": [{"source": "policy.pdf", "text": "Users must use MFA."}],
+                "expected_verdict": "supported",
+            }],
+        })
+
+    assert response.status_code == 200
+    assert response.json()["evaluation_type"] == "grounding"
+    assert response.json()["metrics"]["accuracy"] == 1.0
+    assert saved["evaluation_type"] == "grounding"
+    assert saved["report"] == expected
+
+
+def test_grounding_evaluation_returns_validation_errors(monkeypatch):
+    monkeypatch.setattr(api, "initialize_database", lambda: None)
+    monkeypatch.setattr(
+        api, "evaluate_grounding",
+        lambda cases: (_ for _ in ()).throw(ValueError("Invalid grounding case.")),
+    )
+    with TestClient(api.app) as client:
+        response = client.post("/evaluations/run", json={
+            "evaluation_type": "grounding",
+            "cases": [{
+                "question": "What is required?",
+                "answer": "Use MFA.",
+                "evidence": [{"source": "policy.pdf", "text": "Users must use MFA."}],
+                "expected_verdict": "supported",
+            }],
+        })
+
+    assert response.status_code == 422
