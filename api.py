@@ -23,6 +23,7 @@ from document_processor import chunk_text, extract_text
 from agent_workflows import run_research_workflow
 from evaluation import evaluate_retrieval
 from answer_evaluation import evaluate_answers
+from grounding_evaluation import evaluate_grounding
 from rag import generate_answer, generate_answer_stream
 from storage import (
     delete_document, get_workflow_run, initialize_database,
@@ -82,7 +83,7 @@ class ResearchWorkflowRequest(AskRequest):
 
 
 class EvaluationRequest(BaseModel):
-    evaluation_type: Literal["retrieval", "answer"]
+    evaluation_type: Literal["retrieval", "answer", "grounding"]
     cases: list[dict[str, Any]] = Field(min_length=1, max_length=100)
     top_k: int = Field(default=5, ge=1, le=10)
 
@@ -276,19 +277,21 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
 def run_evaluation(request: EvaluationRequest) -> dict[str, Any]:
     """Run and persist a curated retrieval or answer-quality evaluation."""
     started_at = datetime.now(timezone.utc).isoformat()
-    documents, sources, embeddings = load_documents()
-    if not documents:
-        raise HTTPException(status_code=409, detail="Upload documents before running an evaluation.")
-
     try:
-        if request.evaluation_type == "retrieval":
-            report = evaluate_retrieval(
-                request.cases, documents, sources, embeddings, top_k=request.top_k
-            )
+        if request.evaluation_type == "grounding":
+            report = evaluate_grounding(request.cases)
         else:
-            report = evaluate_answers(
-                request.cases, documents, sources, embeddings, top_k=request.top_k
-            )
+            documents, sources, embeddings = load_documents()
+            if not documents:
+                raise HTTPException(status_code=409, detail="Upload documents before running an evaluation.")
+            if request.evaluation_type == "retrieval":
+                report = evaluate_retrieval(
+                    request.cases, documents, sources, embeddings, top_k=request.top_k
+                )
+            else:
+                report = evaluate_answers(
+                    request.cases, documents, sources, embeddings, top_k=request.top_k
+                )
         completed_at = datetime.now(timezone.utc).isoformat()
         run_id = str(uuid.uuid4())
         save_evaluation_run({
