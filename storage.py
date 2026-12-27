@@ -1,6 +1,7 @@
 import sqlite3
 import json
 import numpy as np
+from datetime import datetime, timezone
 
 DB_PATH = "knowledge_base.db"
 
@@ -378,7 +379,7 @@ def save_workflow_review(run_id, decision, note="", reviewed_at=None):
                 INSERT INTO workflow_reviews (run_id, decision, note, reviewed_at)
                 VALUES (?, ?, ?, ?)
                 """,
-                (run_id, decision, note, reviewed_at or __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat())
+                (run_id, decision, note, reviewed_at or datetime.now(timezone.utc).isoformat())
             )
         except sqlite3.IntegrityError as exc:
             raise ValueError("This workflow run already has a review decision.") from exc
