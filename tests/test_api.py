@@ -28,8 +28,8 @@ def test_list_documents_returns_chunk_counts(monkeypatch):
     assert response.status_code == 200
     assert response.json() == {
         "documents": [
-            {"filename": "guide.pdf", "chunk_count": 2},
-            {"filename": "notes.txt", "chunk_count": 1},
+            {"filename": "guide.pdf", "chunk_count": 2, "can_manage": False},
+            {"filename": "notes.txt", "chunk_count": 1, "can_manage": False},
         ],
         "total_documents": 2,
         "total_chunks": 3,
