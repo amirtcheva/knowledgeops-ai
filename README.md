@@ -49,7 +49,7 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 
 The research workflow starts with a model-driven planning agent that converts a question into up to three focused document-search queries. A retrieval tool executes each query, merges duplicate passages, and keeps the highest-scoring evidence. The synthesis agent answers from that evidence, and a deterministic citation reviewer checks that cited filenames were actually retrieved. If the planning model is unavailable or returns invalid output, the workflow records a fallback stage and searches with the original question instead. If the initial retrieval pass returns no evidence, a bounded recovery agent asks the planner for alternative terminology and performs one additional retrieval pass; it does not loop indefinitely.
 
-The planned queries are included in the saved workflow trace and displayed in Agent Operations. Planning and the optional recovery pass add model calls and may add latency or provider usage. The recovery pass runs only after an empty first retrieval pass and is capped at one attempt. The citation reviewer is a deterministic guardrail, not an independent semantic judge; a successful citation check confirms filename consistency only, not that every claim is entailed by its cited passage.
+The planned queries are included in the saved workflow trace and displayed in Agent Operations. Planning and the optional recovery pass add model calls and may add latency or provider usage. The recovery pass runs only after an empty first retrieval pass and is capped at one attempt. The workflow first checks citation filenames deterministically, then uses a configured LLM reviewer to classify answer claims as supported, unsupported, or uncertain against the retrieved excerpts. The run is marked for human review if the judge flags claims or is unavailable. This model-based check is fallible and advisory—not proof of correctness—and adds a model call, latency, and provider usage to runs that pass the citation check.
 
 ## Retrieval evaluation
 
@@ -84,7 +84,7 @@ Create a dataset from `evals/answer-dataset.example.json`. Replace the sample co
 python answer_evaluation.py --dataset evals/my-answer-dataset.json --top-k 5 --output evals/answer-report.json
 ```
 
-This harness invokes the configured answer-generation provider for answerable cases and may incur model usage costs. Its fact checks use normalized phrase matching, not semantic interpretation. It is an explicit, reproducible quality proxy—not an LLM judge and not proof of factual correctness, completeness, or faithfulness. Human review remains necessary.
+This harness invokes the configured answer-generation provider for answerable cases and may incur model usage costs. Its fact checks use normalized phrase matching, not semantic interpretation. It is an explicit, reproducible quality proxy—not an LLM judge and not proof of factual correctness, completeness, or faithfulness. Human review remains necessary. The live research workflow also runs a separate LLM evidence-grounding review after citation filename validation; judge failures fail closed to `needs_review`, and the model's verdict is advisory rather than proof.
 
 ## Evaluation dashboard
 
