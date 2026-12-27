@@ -11,6 +11,24 @@ An AI-powered knowledge operations platform evolving from a document RAG assista
 - **Web workspace:** Next.js and React interface for document management, grounded Q&A, Agent Operations, evaluation history, and SSO.
 - **Legacy UI:** Streamlit remains available for local development only; it exits when `KNOWLEDGEOPS_ENVIRONMENT` is not `development`.
 
+## Production-oriented Docker deployment
+
+A separate production Compose profile is provided for a single-host deployment behind Caddy. It runs the Next.js workspace, FastAPI, PostgreSQL with pgvector, Redis, and Caddy as the only publicly exposed service. Caddy terminates HTTPS and routes `/api/*` to FastAPI while serving the web app at the root origin; the API therefore receives same-origin browser requests and can use secure session cookies.
+
+1. Point a DNS A/AAAA record for your domain at the Docker host and allow inbound TCP 80/443 (and UDP 443 for HTTP/3).
+2. Copy `.env.production.example` to `.env.production`.
+3. Replace every placeholder: domain, database password, OIDC client credentials, session secret, verified issuer/subject mapping, and hosted model API key.
+4. Register the exact OIDC callback URL from `KNOWLEDGEOPS_OIDC_REDIRECT_URI` with your identity provider.
+5. Start the stack:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.production.yml up --build -d
+```
+
+Open `https://YOUR_DOMAIN`; the API docs are at `https://YOUR_DOMAIN/api/docs`. Caddy obtains and renews certificates automatically when the domain resolves to the host and ports 80/443 are reachable. PostgreSQL, Redis, FastEmbed cache, and Caddy state persist in named volumes. Stop with `docker compose --env-file .env.production -f docker-compose.production.yml down`; do not add `-v` unless you intend to delete persistent data.
+
+This is a production-oriented single-host starting point, not a managed high-availability deployment. Before handling sensitive production data, configure host firewalls and backups, monitor disk/volume capacity, rotate secrets, restrict SSH, apply OS/container updates, and test database restore procedures. The example env file is a template: never commit the populated `.env.production` file or paste provider secrets into source control. For high availability, use managed PostgreSQL/Redis, a managed secret store, external log/trace aggregation, and multiple application instances behind a load balancer.
+
 ## Run locally
 
 Requirements: Python 3.10+ and the dependencies in `requirements.txt`.

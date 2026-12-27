@@ -1,0 +1,117 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-knowledgeops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-this-before-deploy}
+      POSTGRES_DB: ${POSTGRES_DB:-knowledgeops}
+    volumes:
+      - knowledgeops-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-knowledgeops} -d ${POSTGRES_DB:-knowledgeops}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - knowledgeops-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    environment:
+      KNOWLEDGEOPS_ENVIRONMENT: production
+      KNOWLEDGEOPS_DATABASE_URL: postgresql://${POSTGRES_USER:-knowledgeops}:${POSTGRES_PASSWORD:-change-this-before-deploy}@db:5432/${POSTGRES_DB:-knowledgeops}
+      KNOWLEDGEOPS_RATE_LIMIT_BACKEND: redis
+      KNOWLEDGEOPS_REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost}
+      KNOWLEDGEOPS_API_KEYS: ${KNOWLEDGEOPS_API_KEYS:-}
+      KNOWLEDGEOPS_OIDC_DISCOVERY_URL: ${KNOWLEDGEOPS_OIDC_DISCOVERY_URL:-}
+      KNOWLEDGEOPS_OIDC_CLIENT_ID: ${KNOWLEDGEOPS_OIDC_CLIENT_ID:-}
+      KNOWLEDGEOPS_OIDC_CLIENT_SECRET: ${KNOWLEDGEOPS_OIDC_CLIENT_SECRET:-}
+      KNOWLEDGEOPS_OIDC_REDIRECT_URI: ${KNOWLEDGEOPS_OIDC_REDIRECT_URI:-https://localhost/api/auth/callback}
+      KNOWLEDGEOPS_OIDC_PRINCIPALS: ${KNOWLEDGEOPS_OIDC_PRINCIPALS:-}
+      KNOWLEDGEOPS_SESSION_SECRET: ${KNOWLEDGEOPS_SESSION_SECRET:-}
+      KNOWLEDGEOPS_SESSION_SAME_SITE: ${KNOWLEDGEOPS_SESSION_SAME_SITE:-lax}
+      KNOWLEDGEOPS_WEB_ORIGIN: ${KNOWLEDGEOPS_WEB_ORIGIN:-https://localhost}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    expose:
+      - "8000"
+    volumes:
+      - fastembed-cache:/app/model-cache
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-https://localhost/api}
+    restart: unless-stopped
+    expose:
+      - "3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+
+volumes:
+  knowledgeops-postgres:
+  knowledgeops-redis:
+  fastembed-cache:
+  caddy-data:
+  caddy-config:
