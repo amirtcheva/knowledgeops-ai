@@ -42,6 +42,8 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 | GET | `/evaluations/runs/{run_id}` | Retrieve a complete saved evaluation report |
 | GET | `/workflows/runs` | List recent workflow runs (supports `limit` and `offset`) |
 | GET | `/workflows/runs/{run_id}` | Retrieve a complete saved workflow execution |
+| GET | `/workflows/reviews/pending` | List workflow runs blocked by citation quality checks and awaiting a human decision |
+| POST | `/workflows/runs/{run_id}/review` | Record one final human approval or rejection for a flagged workflow run |
 
 ## Retrieval evaluation
 
@@ -79,6 +81,8 @@ python answer_evaluation.py --dataset evals/my-answer-dataset.json --top-k 5 --o
 This harness invokes the configured answer-generation provider for answerable cases and may incur model usage costs. Its fact checks use normalized phrase matching, not semantic interpretation. It is an explicit, reproducible quality proxy—not an LLM judge and not proof of factual correctness, completeness, or faithfulness. Human review remains necessary.
 
 ## Evaluation dashboard
+
+The Agent Operations workflow includes a human review gate for runs whose citation checks fail or retrieve no evidence. Use `GET /workflows/reviews/pending` to list flagged runs and `POST /workflows/runs/{run_id}/review` with an `approved` or `rejected` decision and optional note to record a final decision. A run can receive only one decision. The current local-development API does not authenticate reviewers or enforce reviewer identity; do not treat this as a production approval system.
 
 Open `/agents/evaluations` from Agent Operations to run either evaluation type in the browser. Paste or edit a JSON dataset, choose top-k, run the suite, and inspect aggregate metrics and per-case failures. Completed reports are saved to the local SQLite database. The dashboard lists recent runs and can reopen each full report. Evaluation history is local to this single-instance development setup; it is not multi-user storage or a production retention system. Compare like-for-like runs only: retrieval and answer-quality metrics have different meanings, and answer-quality checks remain deterministic phrase-matching proxies.
 
