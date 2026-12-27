@@ -36,12 +36,19 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 | DELETE | `/documents/{filename}` | Delete a document |
 | POST | `/search` | Semantic search |
 | POST | `/ask` | Retrieve evidence and generate a grounded answer |
-| POST | `/workflows/research` | Run retrieval, grounded synthesis, citation review, and persist the execution trace |
+| POST | `/workflows/research` | Plan multi-query research, retrieve and deduplicate evidence, synthesize an answer, review citations, and persist the execution trace |
 | POST | `/evaluations/run` | Run and persist a curated retrieval or answer-quality evaluation |
 | GET | `/evaluations/runs` | List recent saved evaluation runs (supports `limit` and `offset`) |
 | GET | `/evaluations/runs/{run_id}` | Retrieve a complete saved evaluation report |
 | GET | `/workflows/runs` | List recent workflow runs (supports `limit` and `offset`) |
 | GET | `/workflows/runs/{run_id}` | Retrieve a complete saved workflow execution |
+
+
+## Planned research orchestration
+
+The research workflow now starts with a model-driven planning agent that converts a question into up to three focused document-search queries. A retrieval tool executes each query, merges duplicate passages, and keeps the highest-scoring evidence. The synthesis agent answers from that evidence, and a deterministic citation reviewer checks that cited filenames were actually retrieved. If the planning model is unavailable or returns invalid output, the workflow records a fallback stage and searches with the original question instead.
+
+Planning is an additional model call and may add latency or provider usage. The citation reviewer is still a deterministic guardrail, not an independent semantic judge. A successful citation check confirms filename consistency only; it does not prove that every claim is entailed by its cited passage.
 
 ## Retrieval evaluation
 
