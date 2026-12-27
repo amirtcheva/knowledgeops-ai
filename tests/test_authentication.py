@@ -163,7 +163,10 @@ def test_principal_roles_restrict_operations_and_attribute_review_decisions(tmp_
 
     assert viewer_identity.status_code == 200
     assert viewer_identity.json() == {
-        "tenant_id": "tenant-a", "subject": "reader-1", "role": "viewer"
+        "tenant_id": "tenant-a",
+        "subject": "reader-1",
+        "role": "viewer",
+        "auth_method": "api_key",
     }
     assert viewer_read.status_code == 200
     assert viewer_upload.status_code == 403
