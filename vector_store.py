@@ -3,6 +3,8 @@ import numpy as np
 from fastembed import TextEmbedding
 from functools import lru_cache
 
+import storage
+
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 
 
@@ -26,6 +28,13 @@ def search_documents(question, documents, embeddings, sources=None, top_k=3, thr
         return []
 
     question_embedding = create_embeddings([question])[0]
+
+    if storage._uses_postgres():
+        return storage.search_similar_documents(
+            question_embedding,
+            top_k=top_k,
+            threshold=threshold,
+        )
 
     scores = (
         embeddings @ question_embedding
