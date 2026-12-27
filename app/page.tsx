@@ -11,6 +11,7 @@ type DocumentItem = { filename: string; chunk_count: number };
 type SearchResult = { source?: string; text?: string; score?: number };
 type ApiDocumentResponse = { documents: DocumentItem[]; total_documents: number; total_chunks: number };
 type AskResponse = { answer: string; sources: SearchResult[] };
+type ChatTurn = { question: string; answer: string; sources: SearchResult[] };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
@@ -41,7 +42,7 @@ export default function Home() {
   const [query, setQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState<AskResponse | null>(null);
+  const [conversation, setConversation] = useState<ChatTurn[]>([]);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<"overview" | "search">("overview");
@@ -107,11 +108,21 @@ export default function Home() {
     if (!question.trim()) return;
     setBusy(true); setError(""); setNotice("");
     try {
+      const history = conversation.flatMap((turn) => [
+        { role: "user" as const, content: turn.question },
+        { role: "assistant" as const, content: turn.answer }
+      ]).slice(-12);
+      const currentQuestion = question.trim();
       const result = await request<AskResponse>("/ask", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: question.trim(), conversation_history: [] })
+        body: JSON.stringify({ question: currentQuestion, conversation_history: history })
       });
-      setAnswer(result);
+      setConversation((previous) => [...previous, {
+        question: currentQuestion,
+        answer: result.answer,
+        sources: result.sources || []
+      }]);
+      setQuestion("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The assistant could not answer.");
     } finally { setBusy(false); }
@@ -193,7 +204,7 @@ export default function Home() {
                 <textarea value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask something about your uploaded documents..." rows={3} className="w-full resize-none rounded-xl border border-line bg-[#fbfcfa] p-4 text-[13px] leading-6 outline-none transition placeholder:text-[#a1aaa3] focus:border-[#8bb49b] focus:ring-4 focus:ring-mint" />
                 <div className="mt-3 flex items-center justify-between"><span className="text-[10px] text-muted">Answers use your indexed documents as context.</span><button disabled={busy || !question.trim() || !apiOnline} className="inline-flex items-center gap-2 rounded-lg bg-forest px-3.5 py-2 text-[11px] font-semibold text-white hover:bg-[#174f3a] disabled:cursor-not-allowed disabled:opacity-40">{busy ? <LoaderCircle size={14} className="animate-spin" /> : <Send size={13} />} Ask question</button></div>
               </form>
-              {answer && <div className="mt-5 rounded-xl border border-[#dcebe1] bg-[#f8fbf8] p-4"><div className="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-forest"><Sparkles size={13} /> Answer</div><p className="whitespace-pre-wrap text-[13px] leading-6 text-[#33443a]">{answer.answer}</p>{answer.sources?.length > 0 && <div className="mt-4 border-t border-[#e2ece5] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-muted">Retrieved sources</div><div className="space-y-2">{answer.sources.map((source, i) => <Source key={i} source={source} />)}</div></div>}</div>}
+              {conversation.length > 0 && <div className="mt-5 space-y-4" aria-live="polite">{conversation.map((turn, index) => <div key={index} className="space-y-3"><div className="ml-auto max-w-[90%] rounded-xl bg-[#eef4ef] px-4 py-3"><div className="mb-1 text-[9px] font-bold uppercase tracking-wider text-muted">You</div><p className="whitespace-pre-wrap text-[13px] leading-5 text-ink">{turn.question}</p></div><div className="max-w-[96%] rounded-xl border border-[#dcebe1] bg-[#f8fbf8] p-4"><div className="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-forest"><Sparkles size={13} /> KnowledgeOps answer</div><p className="whitespace-pre-wrap text-[13px] leading-6 text-[#33443a]">{turn.answer}</p>{turn.sources.length > 0 && <div className="mt-4 border-t border-[#e2ece5] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-muted">Sources</div><div className="space-y-2">{turn.sources.map((source, i) => <Source key={i} source={source} />)}</div></div>}</div></div>)}</div>}
             </div>
 
             <div className="rounded-2xl border border-line bg-white p-5 shadow-soft sm:p-6">
