@@ -1,7 +1,8 @@
 """HTTP API for the KnowledgeOps AI knowledge engine.
 
-Tenant API keys and request-scoped storage isolation provide a development
-security foundation; per-user authorization is still required for production.
+Tenant-scoped principals, document-level grants, and request-scoped storage
+isolation provide application authorization; production still requires hardened
+deployment, identity lifecycle management, and operational security controls.
 """
 from __future__ import annotations
 
