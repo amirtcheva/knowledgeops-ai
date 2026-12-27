@@ -47,9 +47,9 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 
 ## Planned research orchestration
 
-The research workflow starts with a model-driven planning agent that converts a question into up to three focused document-search queries. A retrieval tool executes each query, merges duplicate passages, and keeps the highest-scoring evidence. The synthesis agent answers from that evidence, and a deterministic citation reviewer checks that cited filenames were actually retrieved. If the planning model is unavailable or returns invalid output, the workflow records a fallback stage and searches with the original question instead.
+The research workflow starts with a model-driven planning agent that converts a question into up to three focused document-search queries. A retrieval tool executes each query, merges duplicate passages, and keeps the highest-scoring evidence. The synthesis agent answers from that evidence, and a deterministic citation reviewer checks that cited filenames were actually retrieved. If the planning model is unavailable or returns invalid output, the workflow records a fallback stage and searches with the original question instead. If the initial retrieval pass returns no evidence, a bounded recovery agent asks the planner for alternative terminology and performs one additional retrieval pass; it does not loop indefinitely.
 
-The planned queries are included in the saved workflow trace and displayed in Agent Operations. Planning is an additional model call and may add latency or provider usage. The citation reviewer is a deterministic guardrail, not an independent semantic judge; a successful citation check confirms filename consistency only, not that every claim is entailed by its cited passage.
+The planned queries are included in the saved workflow trace and displayed in Agent Operations. Planning and the optional recovery pass add model calls and may add latency or provider usage. The recovery pass runs only after an empty first retrieval pass and is capped at one attempt. The citation reviewer is a deterministic guardrail, not an independent semantic judge; a successful citation check confirms filename consistency only, not that every claim is entailed by its cited passage.
 
 ## Retrieval evaluation
 
