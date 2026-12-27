@@ -86,3 +86,118 @@ def test_api_key_configuration_rejects_shared_secrets(monkeypatch):
         assert "unique API key" in str(exc)
     else:
         raise AssertionError("Tenant API keys must be unique.")
+
+
+
+def _reviewable_run():
+    return {
+        "run_id": "reviewable-run",
+        "workflow": "research_and_quality_review",
+        "status": "needs_review",
+        "started_at": "2026-12-27T00:00:00+00:00",
+        "completed_at": "2026-12-27T00:00:01+00:00",
+        "answer": "Needs review.",
+        "sources": [],
+        "stages": [],
+        "quality": {"passed": False},
+        "metrics": {},
+        "plan": {},
+    }
+
+
+def test_principal_roles_restrict_operations_and_attribute_review_decisions(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", str(tmp_path / "knowledge.db"))
+    monkeypatch.setenv("KNOWLEDGEOPS_ENVIRONMENT", "production")
+    keys = {
+        "tenant-a": [
+            {"key": "v" * 40, "subject": "reader-1", "role": "viewer"},
+            {"key": "r" * 40, "subject": "reviewer-1", "role": "reviewer"},
+            {"key": "o" * 40, "subject": "operator-1", "role": "operator"},
+        ]
+    }
+    monkeypatch.setenv("KNOWLEDGEOPS_API_KEYS", json.dumps(keys))
+    token = storage.set_current_tenant("tenant-a")
+    try:
+        storage.save_workflow_run(_reviewable_run(), "Review this result")
+    finally:
+        storage.reset_current_tenant(token)
+
+    with TestClient(api.app) as client:
+        viewer_read = client.get("/documents", headers={"X-API-Key": "v" * 40})
+        viewer_upload = client.post(
+            "/documents",
+            headers={"X-API-Key": "v" * 40},
+            files=[("files", ("new.txt", b"new content", "text/plain"))],
+        )
+        viewer_review = client.post(
+            "/workflows/runs/reviewable-run/review",
+            headers={"X-API-Key": "v" * 40},
+            json={"decision": "approved"},
+        )
+        operator_research = client.post(
+            "/workflows/research",
+            headers={"X-API-Key": "o" * 40},
+            json={"question": "What does the policy say?"},
+        )
+        operator_review = client.post(
+            "/workflows/runs/reviewable-run/review",
+            headers={"X-API-Key": "o" * 40},
+            json={"decision": "approved"},
+        )
+        reviewer_pending = client.get(
+            "/workflows/reviews/pending",
+            headers={"X-API-Key": "r" * 40},
+        )
+        reviewer_decision = client.post(
+            "/workflows/runs/reviewable-run/review",
+            headers={"X-API-Key": "r" * 40},
+            json={"decision": "approved", "note": "Checked against the evidence."},
+        )
+
+    assert viewer_read.status_code == 200
+    assert viewer_upload.status_code == 403
+    assert viewer_review.status_code == 403
+    assert operator_research.status_code == 409
+    assert operator_review.status_code == 403
+    assert reviewer_pending.status_code == 200
+    assert reviewer_pending.json()["runs"][0]["run_id"] == "reviewable-run"
+    assert reviewer_decision.status_code == 200
+    assert reviewer_decision.json()["review"]["reviewer_id"] == "reviewer-1"
+    assert _get_review("tenant-a", "reviewable-run")["reviewer_id"] == "reviewer-1"
+
+
+def _get_review(tenant_id, run_id):
+    token = storage.set_current_tenant(tenant_id)
+    try:
+        return storage.get_workflow_review(run_id)
+    finally:
+        storage.reset_current_tenant(token)
+
+
+def test_principal_configuration_rejects_unknown_roles_and_duplicate_subjects(monkeypatch):
+    monkeypatch.setenv(
+        "KNOWLEDGEOPS_API_KEYS",
+        json.dumps({"tenant-a": [{"key": "x" * 40, "subject": "alice", "role": "owner"}]}),
+    )
+    try:
+        api.configured_api_keys()
+    except RuntimeError as exc:
+        assert "roles must be" in str(exc)
+    else:
+        raise AssertionError("Unknown roles must be rejected.")
+
+    monkeypatch.setenv(
+        "KNOWLEDGEOPS_API_KEYS",
+        json.dumps({
+            "tenant-a": [
+                {"key": "x" * 40, "subject": "alice", "role": "admin"},
+                {"key": "y" * 40, "subject": "alice", "role": "viewer"},
+            ]
+        }),
+    )
+    try:
+        api.configured_api_keys()
+    except RuntimeError as exc:
+        assert "subjects must be unique" in str(exc)
+    else:
+        raise AssertionError("Duplicate subjects must be rejected.")
