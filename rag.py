@@ -131,3 +131,55 @@ def generate_answer_stream(question, search_results, conversation_history=None, 
         token = chunk.message.content
         if token:
             yield token
+
+
+def plan_research_queries(question, max_queries=3):
+    """Ask the configured chat model to decompose a research question into searches."""
+    import json
+
+    prompt = [
+        {
+            "role": "system",
+            "content": (
+                "You are a research planning agent. Turn the user's question into "
+                "1 to 3 concise, independent search queries that will retrieve "
+                "document evidence. Preserve names, dates, and key constraints. "
+                "Do not answer the question. Return only valid JSON with this shape: "
+                '{"queries": ["query one", "query two"]}.'
+            ),
+        },
+        {"role": "user", "content": question},
+    ]
+    configured_api_key = os.getenv("GROQ_API_KEY")
+    if configured_api_key:
+        client = Groq(api_key=configured_api_key)
+        response = client.chat.completions.create(
+            model="openai/gpt-oss-120b",
+            messages=prompt,
+            temperature=0,
+            response_format={"type": "json_object"},
+        )
+        raw = response.choices[0].message.content
+    else:
+        response = ollama.chat(
+            model=CHAT_MODEL,
+            messages=prompt,
+            options={"temperature": 0, "format": "json"},
+        )
+        raw = response.message.content
+
+    payload = json.loads(raw)
+    queries = payload.get("queries") if isinstance(payload, dict) else None
+    if not isinstance(queries, list):
+        raise ValueError("Research planner returned an invalid query list.")
+    normalized = []
+    for item in queries:
+        if isinstance(item, str) and item.strip():
+            value = item.strip()
+            if value not in normalized:
+                normalized.append(value)
+        if len(normalized) >= max_queries:
+            break
+    if not normalized:
+        raise ValueError("Research planner did not return any usable queries.")
+    return normalized
