@@ -1,0 +1,12 @@
+[
+  {
+    "id": "replace-with-stable-case-id",
+    "question": "Replace with a question answerable from your indexed corpus.",
+    "relevant_sources": ["exact-uploaded-filename.pdf"]
+  },
+  {
+    "id": "unanswerable-example",
+    "question": "Ask a question whose answer is intentionally absent from the indexed corpus.",
+    "relevant_sources": []
+  }
+]
