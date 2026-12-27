@@ -443,10 +443,16 @@ if question:
             if not results:
                 answer = "I cannot find sufficient evidence in the uploaded documents."
             else:
+                try:
+                    groq_api_key = st.secrets["GROQ_API_KEY"]
+                except Exception:
+                    groq_api_key = None
+
                 answer = generate_answer(
                     question,
                     results,
-                    st.session_state.messages[:-1]
+                    st.session_state.messages[:-1],
+                    api_key=groq_api_key
                 )
 
             st.session_state.messages.append({

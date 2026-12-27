@@ -4,4 +4,6 @@ ollama
 pypdf
 groq
 fastembed
-
+fastapi
+uvicorn[standard]
+python-multipart
