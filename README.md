@@ -37,7 +37,7 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 | POST | `/search` | Semantic search |
 | POST | `/ask` | Retrieve evidence and generate a grounded answer |
 | POST | `/workflows/research` | Plan multi-query research, retrieve and deduplicate evidence, synthesize an answer, review citations, and persist the execution trace |
-| POST | `/evaluations/run` | Run and persist a curated retrieval or answer-quality evaluation |
+| POST | `/evaluations/run` | Run and persist a curated retrieval, answer-quality, or LLM-judge evaluation |
 | GET | `/evaluations/runs` | List recent saved evaluation runs (supports `limit` and `offset`) |
 | GET | `/evaluations/runs/{run_id}` | Retrieve a complete saved evaluation report |
 | GET | `/workflows/runs` | List recent workflow runs (supports `limit` and `offset`) |
@@ -86,11 +86,20 @@ python answer_evaluation.py --dataset evals/my-answer-dataset.json --top-k 5 --o
 
 This harness invokes the configured answer-generation provider for answerable cases and may incur model usage costs. Its fact checks use normalized phrase matching, not semantic interpretation. It is an explicit, reproducible quality proxy—not an LLM judge and not proof of factual correctness, completeness, or faithfulness. Human review remains necessary. The live research workflow also runs a separate LLM evidence-grounding review after citation filename validation; judge failures fail closed to `needs_review`, and the model's verdict is advisory rather than proof.
 
+
+## Grounding-judge evaluation
+
+The Evaluation Lab can test the LLM grounding reviewer independently of retrieval and answer generation. Each curated case supplies a question, a candidate answer, evidence excerpts, and a human-labeled expected verdict (`supported`, `unsupported`, or `uncertain`). The report includes overall agreement, per-verdict precision and recall, a confusion matrix, and per-case reviewer reasoning.
+
+Start from `evals/grounding-dataset.example.json`, replace the examples with representative, human-reviewed cases, and run the **LLM judge** evaluation mode in `/agents/evaluations`. This mode does not require indexed documents because each case includes its evidence. It calls the configured reviewer model and may incur usage costs.
+
+Use a held-out dataset and inspect false positives and false negatives before relying on the reviewer. Agreement on a small or unrepresentative dataset is not evidence of general reliability; the judge remains an advisory signal and human review is still required.
+
 ## Evaluation dashboard
 
 The Agent Operations workflow includes a human review gate for runs whose citation checks fail or retrieve no evidence. Use `GET /workflows/reviews/pending` to list flagged runs and `POST /workflows/runs/{run_id}/review` with an `approved` or `rejected` decision and optional note to record a final decision. A run can receive only one decision. The current local-development API does not authenticate reviewers or enforce reviewer identity; do not treat this as a production approval system.
 
-Open `/agents/evaluations` from Agent Operations to run either evaluation type in the browser. Paste or edit a JSON dataset, choose top-k, run the suite, and inspect aggregate metrics and per-case failures. Completed reports are saved to the local SQLite database. The dashboard lists recent runs and can reopen each full report. Evaluation history is local to this single-instance development setup; it is not multi-user storage or a production retention system. Compare like-for-like runs only: retrieval and answer-quality metrics have different meanings, and answer-quality checks remain deterministic phrase-matching proxies.
+Open `/agents/evaluations` from Agent Operations to run retrieval, answer-quality, or LLM-judge evaluations in the browser. Paste or edit a JSON dataset, choose top-k, run the suite, and inspect aggregate metrics and per-case failures. Completed reports are saved to the local SQLite database. The dashboard lists recent runs and can reopen each full report. Evaluation history is local to this single-instance development setup; it is not multi-user storage or a production retention system. Compare like-for-like runs only: retrieval and answer-quality metrics have different meanings, and answer-quality checks remain deterministic phrase-matching proxies.
 
 ## Security status
 
