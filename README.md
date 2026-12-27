@@ -40,6 +40,23 @@ Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins if your
 | GET | `/workflows/runs` | List recent workflow runs (supports `limit` and `offset`) |
 | GET | `/workflows/runs/{run_id}` | Retrieve a complete saved workflow execution |
 
+## Retrieval evaluation
+
+KnowledgeOps includes an offline retrieval evaluation harness. It compares ranked search results against a curated set of expected source filenames, reporting:
+
+- **Hit rate@k:** share of answerable questions where at least one relevant source appears in the top k results.
+- **Mean reciprocal rank (MRR):** rewards relevant sources appearing earlier in the ranked results.
+- **Abstention accuracy:** share of intentionally unanswerable questions for which retrieval returns no passages.
+- **Overall case pass rate:** share of all cases meeting their retrieval expectation.
+
+Create a dataset from the template in `evals/dataset.example.json`. Replace the sample questions and filenames with questions and exact filenames from your own indexed corpus. An empty `relevant_sources` array marks an intentionally unanswerable question.
+
+```bash
+python evaluation.py --dataset evals/my-dataset.json --top-k 5 --output evals/report.json
+```
+
+The harness uses the currently indexed documents and embeddings. It does not call the answer-generation model, so retrieval experiments are repeatable without LLM token costs. A passing retrieval case is not proof that the generated answer is correct or faithful; answer quality requires a separate evaluation layer.
+
 ## Security status
 
 This is an early local-development API. It does **not** yet implement authentication, tenant isolation, per-document authorization, or production-grade audit logging. Upload size and file-count limits are enforced, but they are not a substitute for broader production controls. Do not expose it to the public internet until the missing controls are implemented. Do not commit API keys or local database files.
