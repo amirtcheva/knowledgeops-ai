@@ -1,4 +1,5 @@
 import sqlite3
+import hashlib
 import json
 import os
 import re
@@ -34,7 +35,58 @@ def _tenant_database_path():
     return str(path.with_name(path.stem + "." + tenant_id + suffix))
 
 
+def _database_url():
+    return os.getenv("KNOWLEDGEOPS_DATABASE_URL", "").strip()
+
+
+def _uses_postgres():
+    return _database_url().startswith(("postgresql://", "postgres://"))
+
+
+def _postgres_tenant_schema(tenant_id):
+    """Map arbitrary valid tenant slugs to short, stable PostgreSQL schema names."""
+    digest = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()[:32]
+    return f"ko_{digest}"
+
+
+class _PostgresConnection:
+    """Small compatibility adapter for the existing qmark-based storage queries."""
+
+    def __init__(self, connection):
+        self._connection = connection
+
+    def execute(self, query, parameters=()):
+        return self._connection.execute(query.replace("?", "%s"), parameters)
+
+    def __enter__(self):
+        self._connection.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return self._connection.__exit__(exc_type, exc_value, traceback)
+
+
 def _connect():
+    if _uses_postgres():
+        import psycopg
+        from psycopg.rows import dict_row
+        from psycopg import sql
+
+        tenant_id = _CURRENT_TENANT.get()
+        schema = _postgres_tenant_schema(tenant_id)
+        connection = psycopg.connect(_database_url(), row_factory=dict_row)
+        try:
+            connection.execute(
+                sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(schema))
+            )
+            connection.execute(
+                sql.SQL("SET search_path TO {}").format(sql.Identifier(schema))
+            )
+        except Exception:
+            connection.close()
+            raise
+        return _PostgresConnection(connection)
+
     connection = sqlite3.connect(_tenant_database_path(), timeout=30)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA busy_timeout = 30000")
@@ -42,10 +94,12 @@ def _connect():
 
 
 def initialize_database():
+    created_at_default = 'CURRENT_TIMESTAMP::text' if _uses_postgres() else 'CURRENT_TIMESTAMP'
+    document_id_type = "BIGSERIAL PRIMARY KEY" if _uses_postgres() else "INTEGER PRIMARY KEY AUTOINCREMENT"
     with _connect() as connection:
-        connection.execute("""
+        connection.execute(f"""
             CREATE TABLE IF NOT EXISTS documents (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {document_id_type},
                 source TEXT NOT NULL,
                 content TEXT NOT NULL,
                 embedding TEXT NOT NULL
@@ -67,10 +121,19 @@ def initialize_database():
                 plan_json TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
-        """)
-        workflow_columns = {
-            row["name"] for row in connection.execute("PRAGMA table_info(workflow_runs)")
-        }
+        """.replace("DEFAULT CURRENT_TIMESTAMP", f"DEFAULT {created_at_default}"))
+        if _uses_postgres():
+            workflow_columns = {
+                row["column_name"] for row in connection.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = ?",
+                    ("workflow_runs",),
+                )
+            }
+        else:
+            workflow_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(workflow_runs)")
+            }
         if "plan_json" not in workflow_columns:
             connection.execute(
                 "ALTER TABLE workflow_runs ADD COLUMN plan_json TEXT NOT NULL DEFAULT '{}'"
@@ -92,7 +155,7 @@ def initialize_database():
                 metrics_json TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
-        """)
+        """.replace("DEFAULT CURRENT_TIMESTAMP", f"DEFAULT {created_at_default}"))
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_evaluation_runs_created_at
             ON evaluation_runs(created_at DESC)
@@ -107,9 +170,18 @@ def initialize_database():
                 FOREIGN KEY(run_id) REFERENCES workflow_runs(run_id)
             )
         """)
-        review_columns = {
-            row["name"] for row in connection.execute("PRAGMA table_info(workflow_reviews)")
-        }
+        if _uses_postgres():
+            review_columns = {
+                row["column_name"] for row in connection.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = ?",
+                    ("workflow_reviews",),
+                )
+            }
+        else:
+            review_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(workflow_reviews)")
+            }
         if "reviewer_id" not in review_columns:
             connection.execute(
                 "ALTER TABLE workflow_reviews ADD COLUMN reviewer_id TEXT NOT NULL DEFAULT 'legacy'"
@@ -274,7 +346,7 @@ def list_workflow_runs(limit=20, offset=0):
             SELECT run_id, workflow, question, status, started_at, completed_at,
                    quality_json, metrics_json
             FROM workflow_runs
-            ORDER BY created_at DESC, rowid DESC
+            ORDER BY created_at DESC, run_id DESC
             LIMIT ? OFFSET ?
             """,
             (limit, offset)
@@ -342,7 +414,7 @@ def list_evaluation_runs(limit=20, offset=0):
             SELECT run_id, evaluation_type, status, started_at, completed_at,
                    dataset_size, top_k, metrics_json
             FROM evaluation_runs
-            ORDER BY created_at DESC, rowid DESC
+            ORDER BY created_at DESC, run_id DESC
             LIMIT ? OFFSET ?
             """,
             (limit, offset)
@@ -399,7 +471,7 @@ def list_pending_workflow_reviews(limit=20, offset=0):
             FROM workflow_runs AS r
             LEFT JOIN workflow_reviews AS v ON v.run_id = r.run_id
             WHERE r.status = 'needs_review' AND v.run_id IS NULL
-            ORDER BY r.created_at DESC, r.rowid DESC
+            ORDER BY r.created_at DESC, r.run_id DESC
             LIMIT ? OFFSET ?
             """,
             (limit, offset)
@@ -455,7 +527,13 @@ def save_workflow_review(run_id, decision, note="", reviewed_at=None, reviewer_i
                     reviewer_id,
                 )
             )
-        except sqlite3.IntegrityError as exc:
+        except Exception as exc:
+            is_duplicate = isinstance(exc, sqlite3.IntegrityError)
+            if _uses_postgres():
+                import psycopg
+                is_duplicate = is_duplicate or isinstance(exc, psycopg.errors.UniqueViolation)
+            if not is_duplicate:
+                raise
             raise ValueError("This workflow run already has a review decision.") from exc
     return get_workflow_review(run_id)
 
@@ -498,7 +576,7 @@ def list_audit_events(limit=50, offset=0, subject=None):
     if subject:
         query += " WHERE subject = ?"
         parameters.append(subject)
-    query += " ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?"
+    query += " ORDER BY created_at DESC, event_id DESC LIMIT ? OFFSET ?"
     parameters.extend([limit, offset])
 
     with _connect() as connection:
