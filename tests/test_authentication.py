@@ -344,7 +344,7 @@ def test_oidc_mutating_requests_require_an_allowed_origin(monkeypatch):
 
     monkeypatch.setattr(api, "get_oidc_client", lambda: FakeOIDCClient())
     with TestClient(api.app) as client:
-        callback = client.get("/auth/callback")
+        callback = client.get("/auth/callback", follow_redirects=False)
         missing_origin = client.post("/documents")
         untrusted_origin = client.post(
             "/documents", headers={"Origin": "https://attacker.example"}
