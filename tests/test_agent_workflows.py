@@ -136,3 +136,43 @@ def test_research_workflow_endpoint_requires_documents(monkeypatch):
         )
 
     assert response.status_code == 409
+
+
+
+def test_research_workflow_runs_one_adaptive_search_pass_when_initial_retrieval_is_empty(monkeypatch):
+    planning_calls = []
+    planned = iter([["initial wording"], ["alternative terminology"]])
+
+    def fake_plan(question):
+        planning_calls.append(question)
+        return next(planned)
+
+    evidence = [{"source": "retention-policy.pdf", "text": "Records are retained for seven years.", "score": 0.88}]
+    search_calls = []
+
+    monkeypatch.setattr(agent_workflows, "plan_research_queries", fake_plan)
+
+    def fake_search(query, *args, **kwargs):
+        search_calls.append(query)
+        return evidence if query == "alternative terminology" else []
+
+    monkeypatch.setattr(agent_workflows, "search_documents", fake_search)
+    monkeypatch.setattr(
+        agent_workflows,
+        "generate_answer",
+        lambda *args, **kwargs: "Records are retained for seven years. [Source: retention-policy.pdf]",
+    )
+
+    result = run_research_workflow(
+        "How long are records retained?", ["chunk"], ["retention-policy.pdf"], object()
+    )
+
+    assert len(planning_calls) == 2
+    assert "first searches returned no document evidence" in planning_calls[1]
+    assert search_calls == ["initial wording", "alternative terminology"]
+    assert result["plan"]["initial_queries"] == ["initial wording"]
+    assert result["plan"]["retry_queries"] == ["alternative terminology"]
+    assert result["metrics"]["search_queries"] == 2
+    assert result["status"] == "completed"
+    assert "adaptive_planning" in [stage["name"] for stage in result["stages"]]
+    assert "adaptive_research" in [stage["name"] for stage in result["stages"]]
