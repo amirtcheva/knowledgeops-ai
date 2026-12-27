@@ -70,12 +70,16 @@ def test_document_grants_filter_retrieval_and_support_revoke(tmp_path, monkeypat
 
     assert bob_before.status_code == 200
     assert bob_before.json()["documents"] == []
-    assert alice_before.json()["documents"] == [{"filename": "private.txt", "chunk_count": 1}]
+    assert alice_before.json()["documents"] == [
+        {"filename": "private.txt", "chunk_count": 1, "can_manage": True}
+    ]
     assert stranger_share.status_code == 403
     assert unknown_subject_share.status_code == 422
     assert owner_share.status_code == 200
     assert {item["subject"] for item in owner_share.json()["permissions"]} == {"alice", "bob"}
-    assert bob_after.json()["documents"] == [{"filename": "private.txt", "chunk_count": 1}]
+    assert bob_after.json()["documents"] == [
+        {"filename": "private.txt", "chunk_count": 1, "can_manage": False}
+    ]
     assert bob_delete.status_code == 403
     assert owner_permissions.status_code == 200
     assert revoke.status_code == 200
