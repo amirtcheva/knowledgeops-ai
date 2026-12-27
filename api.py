@@ -121,7 +121,7 @@ async def authenticate_tenant(request: Request, call_next):
             (
                 candidate
                 for candidate, configured_key in keys.items()
-                if presented_key and secrets.compare_digest(presented_key, configured_key)
+                if presented_key and secrets.compare_digest(presented_key.encode("utf-8"), configured_key.encode("utf-8"))
             ),
             None,
         )
