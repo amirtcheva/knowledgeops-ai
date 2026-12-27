@@ -42,6 +42,24 @@ def initialize_database():
             CREATE INDEX IF NOT EXISTS idx_workflow_runs_created_at
             ON workflow_runs(created_at DESC)
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS evaluation_runs (
+                run_id TEXT PRIMARY KEY,
+                evaluation_type TEXT NOT NULL,
+                status TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                completed_at TEXT NOT NULL,
+                dataset_size INTEGER NOT NULL,
+                top_k INTEGER NOT NULL,
+                report_json TEXT NOT NULL,
+                metrics_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_evaluation_runs_created_at
+            ON evaluation_runs(created_at DESC)
+        """)
 
 
 def save_documents(documents, sources, embeddings):
