@@ -61,12 +61,18 @@ def test_research_workflow_endpoint_returns_execution_trace(monkeypatch):
         "stages": [{"name": "research", "status": "completed"}],
     }
     monkeypatch.setattr(api, "run_research_workflow", lambda *args, **kwargs: expected)
+    saved = {}
+    monkeypatch.setattr(
+        api, "save_workflow_run",
+        lambda run, question: saved.update({"run": run, "question": question}),
+    )
 
     with TestClient(api.app) as client:
         response = client.post("/workflows/research", json={"question": "What is the policy?"})
 
     assert response.status_code == 200
     assert response.json() == expected
+    assert saved == {"run": expected, "question": "What is the policy?"}
 
 
 def test_research_workflow_endpoint_requires_documents(monkeypatch):

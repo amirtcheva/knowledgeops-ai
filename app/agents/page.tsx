@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Activity, ArrowLeft, ArrowRight, CheckCircle2, CircleAlert,
@@ -17,6 +17,17 @@ type Stage = {
   duration_ms: number;
   details: string;
 };
+type RunSummary = {
+  run_id: string;
+  workflow: string;
+  question: string;
+  status: "completed" | "needs_review";
+  started_at: string;
+  completed_at: string;
+  quality: { passed: boolean };
+  metrics: { elapsed_ms: number; retrieved_chunks: number };
+};
+
 type ResearchRun = {
   run_id: string;
   workflow: string;
@@ -54,6 +65,38 @@ export default function AgentOperationsPage() {
   const [run, setRun] = useState<ResearchRun | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [history, setHistory] = useState<RunSummary[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API_BASE}/workflows/runs?limit=20`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load workflow history.");
+        return response.json();
+      })
+      .then((data: { runs: RunSummary[] }) => {
+        if (!cancelled) setHistory(data.runs);
+      })
+      .catch(() => {
+        if (!cancelled) setHistory([]);
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  async function openSavedRun(runId: string) {
+    setError("");
+    try {
+      const response = await fetch(`${API_BASE}/workflows/runs/${encodeURIComponent(runId)}`);
+      if (!response.ok) throw new Error("Could not load the selected workflow run.");
+      setRun(await response.json() as ResearchRun);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load the selected workflow run.");
+    }
+  }
 
   async function startRun(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -72,6 +115,11 @@ export default function AgentOperationsPage() {
         throw new Error(body?.detail || `Workflow request failed (${response.status})`);
       }
       setRun(await response.json() as ResearchRun);
+      const historyResponse = await fetch(`${API_BASE}/workflows/runs?limit=20`);
+      if (historyResponse.ok) {
+        const historyData = await historyResponse.json() as { runs: RunSummary[] };
+        setHistory(historyData.runs);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start the research workflow.");
     } finally {
@@ -98,6 +146,20 @@ export default function AgentOperationsPage() {
           <p className="mt-2 max-w-2xl text-sm leading-6 text-[#718076]">Run an evidence-grounded research workflow and inspect each stage, its supporting passages, and citation quality checks.</p>
         </div>
 
+        <section className="mb-5 rounded-2xl border border-[#e2e9e2] bg-white p-5 shadow-sm">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <div><h2 className="text-sm font-bold">Recent workflow runs</h2><p className="mt-0.5 text-[11px] text-[#87938a]">Saved executions from this knowledge workspace</p></div>
+            <span className="text-[10px] font-semibold text-[#87938a]">{historyLoading ? "Loading…" : `${history.length} saved`}</span>
+          </div>
+          {history.length ? <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {history.map((item) => <button key={item.run_id} type="button" onClick={() => void openSavedRun(item.run_id)} className="rounded-xl border border-[#e5ebe5] bg-[#fbfcfa] p-3 text-left transition hover:border-[#a9c5b0] hover:bg-[#f5f9f5]">
+              <div className="flex items-center justify-between gap-2"><span className="text-[10px] font-bold text-[#276348]">{item.status === "completed" ? "Completed" : "Needs review"}</span><span className="text-[10px] text-[#87938a]">{duration(item.metrics.elapsed_ms)}</span></div>
+              <p className="mt-2 line-clamp-2 text-xs font-semibold leading-5 text-[#3d4c41]">{item.question}</p>
+              <div className="mt-2 text-[10px] text-[#87938a]">{new Date(item.started_at).toLocaleString()} · {item.metrics.retrieved_chunks} passages</div>
+            </button>)}
+          </div> : <p className="rounded-xl bg-[#fbfcfa] px-4 py-5 text-center text-xs text-[#87938a]">{historyLoading ? "Loading saved runs…" : "No saved workflow runs yet. Launch a workflow to create the first one."}</p>}
+        </section>
+
         <div className="grid gap-5 lg:grid-cols-[.85fr_1.15fr]">
           <section className="h-fit rounded-2xl border border-[#e2e9e2] bg-white p-5 shadow-sm sm:p-6">
             <div className="mb-5 flex items-center gap-2"><span className="rounded-lg bg-[#edf5ef] p-2 text-[#276348]"><Sparkles size={17} /></span><div><h2 className="text-sm font-bold">Launch research workflow</h2><p className="mt-0.5 text-[11px] text-[#87938a]">Configure and execute a new run</p></div></div>
@@ -107,7 +169,7 @@ export default function AgentOperationsPage() {
               <button type="submit" disabled={busy || !question.trim()} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#205b43] px-4 py-3 text-xs font-bold text-white transition hover:bg-[#174a36] disabled:cursor-not-allowed disabled:opacity-50">{busy ? <><LoaderCircle size={15} className="animate-spin" /> Running workflow...</> : <><Play size={14} /> Run research workflow <ArrowRight size={14} /></>}</button>
             </form>
             {error && <div role="alert" className="mt-4 flex gap-2 rounded-xl border border-red-100 bg-red-50 p-3 text-xs leading-5 text-red-700"><CircleAlert size={15} className="mt-0.5 shrink-0" />{error}</div>}
-            <div className="mt-5 rounded-xl bg-[#f6f8f5] p-3 text-[11px] leading-5 text-[#77847a]">Runs require at least one indexed document. This development API currently returns the execution trace but does not save run history.</div>
+            <div className="mt-5 rounded-xl bg-[#f6f8f5] p-3 text-[11px] leading-5 text-[#77847a]">Runs require at least one indexed document. Workflow executions are saved and can be reopened from Recent workflow runs.</div>
           </section>
 
           <section className="rounded-2xl border border-[#e2e9e2] bg-white p-5 shadow-sm sm:p-6">
@@ -132,7 +194,7 @@ export default function AgentOperationsPage() {
         </div>}
 
         {run && <section className="mt-5 rounded-2xl border border-[#e2e9e2] bg-white p-5 shadow-sm sm:p-6"><div className="mb-4 flex items-center gap-2"><FileText size={16} className="text-[#276348]" /><h2 className="text-sm font-bold">Retrieved evidence</h2><span className="rounded-full bg-[#f1f4f1] px-2 py-0.5 text-[10px] font-semibold text-[#68766c]">{run.sources.length} passages</span></div>{run.sources.length ? <div className="grid gap-3 md:grid-cols-2">{run.sources.map((source, index) => <article key={index} className="rounded-xl border border-[#e5ebe5] bg-[#fbfcfa] p-4"><div className="mb-2 flex items-center justify-between gap-2"><span className="truncate text-[11px] font-bold text-[#276348]">{source.source || "Knowledge source"}</span>{typeof source.score === "number" && <span className="shrink-0 rounded-full bg-[#edf5ef] px-2 py-1 text-[9px] font-semibold text-[#276348]">{Math.round(source.score * 100)}% match</span>}</div><p className="text-xs leading-6 text-[#647168]">{source.text}</p></article>)}</div> : <p className="text-xs text-[#87938a]">No supporting passages were retrieved for this run.</p>}</section>}
-        <footer className="py-8 text-center text-[10px] text-[#98a29a]">KnowledgeOps AI · Workflow traces are generated per execution and are not persisted yet.</footer>
+        <footer className="py-8 text-center text-[10px] text-[#98a29a]">KnowledgeOps AI · Workflow execution traces are saved to the local SQLite history store.</footer>
       </div>
     </main>
   );

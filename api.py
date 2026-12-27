@@ -12,7 +12,7 @@ import json
 from collections import Counter
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -20,7 +20,10 @@ from pydantic import BaseModel, Field
 from document_processor import chunk_text, extract_text
 from agent_workflows import run_research_workflow
 from rag import generate_answer, generate_answer_stream
-from storage import delete_document, initialize_database, load_documents, save_documents
+from storage import (
+    delete_document, get_workflow_run, initialize_database,
+    list_workflow_runs, load_documents, save_documents, save_workflow_run,
+)
 from vector_store import create_embeddings, search_documents
 
 logger = logging.getLogger(__name__)
@@ -264,7 +267,7 @@ def research_workflow(request: ResearchWorkflowRequest) -> dict[str, Any]:
         for message in request.conversation_history
     ]
     try:
-        return run_research_workflow(
+        result = run_research_workflow(
             request.question,
             documents,
             sources,
@@ -272,6 +275,35 @@ def research_workflow(request: ResearchWorkflowRequest) -> dict[str, Any]:
             top_k=request.top_k,
             conversation_history=history,
         )
+        save_workflow_run(result, request.question)
+        return result
     except Exception as exc:
         logger.exception("Research workflow failed")
         raise HTTPException(status_code=503, detail="Research workflow failed.") from exc
+
+
+@app.get("/workflows/runs")
+def workflow_runs(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    """List recent workflow runs, newest first."""
+    try:
+        runs = list_workflow_runs(limit=limit, offset=offset)
+        return {"runs": runs, "limit": limit, "offset": offset}
+    except Exception as exc:
+        logger.exception("Workflow history lookup failed")
+        raise HTTPException(status_code=503, detail="Workflow history is unavailable.") from exc
+
+
+@app.get("/workflows/runs/{run_id}")
+def workflow_run_detail(run_id: str) -> dict[str, Any]:
+    """Return the complete execution trace for a previously saved run."""
+    try:
+        run = get_workflow_run(run_id)
+    except Exception as exc:
+        logger.exception("Workflow run lookup failed")
+        raise HTTPException(status_code=503, detail="Workflow run is unavailable.") from exc
+    if run is None:
+        raise HTTPException(status_code=404, detail="Workflow run not found.")
+    return run
