@@ -36,8 +36,10 @@ from storage import (
     get_workflow_review, list_pending_workflow_reviews, save_workflow_review,
 )
 from vector_store import create_embeddings, search_documents
+from rate_limit import SlidingWindowRateLimiter, rate_limit_settings
 
 logger = logging.getLogger(__name__)
+rate_limiter = SlidingWindowRateLimiter(max_buckets=10000)
 MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 MAX_TOTAL_UPLOAD_SIZE = 25 * 1024 * 1024
 MAX_FILES_PER_REQUEST = 10
@@ -247,6 +249,35 @@ async def authenticate_tenant(request: Request, call_next):
             )
             return response
 
+        settings = rate_limit_settings()
+        expensive_paths = {
+            "/ask", "/ask/stream", "/workflows/research",
+            "/evaluations/run", "/documents",
+        }
+        bucket = "expensive" if request.url.path in expensive_paths else "general"
+        limit = settings["expensive_limit"] if bucket == "expensive" else settings["general_limit"]
+        decision = rate_limiter.check(
+            f"{tenant_id}:{principal['subject']}:{bucket}",
+            limit=limit,
+            window_seconds=settings["window_seconds"],
+        )
+        rate_headers = {
+            "X-RateLimit-Limit": str(limit),
+            "X-RateLimit-Remaining": str(decision["remaining"]),
+            "X-RateLimit-Reset": str(decision["reset_after"]),
+        }
+        if not decision["allowed"]:
+            rate_headers["Retry-After"] = str(decision["retry_after"])
+            response = JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded. Retry after the indicated delay."},
+                headers={**request_headers, **rate_headers},
+            )
+            record_request_audit(
+                request_id, principal, request.method, request.url.path, 429, started_at
+            )
+            return response
+
         try:
             response = await call_next(request)
         except Exception:
@@ -260,6 +291,8 @@ async def authenticate_tenant(request: Request, call_next):
             response.status_code, started_at,
         )
         response.headers["X-Request-ID"] = request_id
+        for header, value in rate_headers.items():
+            response.headers[header] = value
         return response
     finally:
         storage.reset_current_tenant(token)
@@ -270,7 +303,10 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Request-ID"],
+    expose_headers=[
+        "X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining",
+        "X-RateLimit-Reset", "Retry-After",
+    ],
 )
 
 class SearchRequest(BaseModel):
