@@ -50,7 +50,7 @@ export KNOWLEDGEOPS_API_KEYS='{
 | `viewer` | Read documents, search, ask questions, and inspect workflow/evaluation history |
 | `operator` | Viewer permissions plus upload/delete documents, run research workflows, and run evaluations |
 | `reviewer` | Viewer permissions plus inspect the pending-review queue and approve/reject flagged workflows |
-| `admin` | All permissions |
+| `admin` | All permissions, including audit-history access |
 
 The review endpoint records the configured principal subject as `reviewer_id`; it no longer accepts reviewer identity from the request body. Existing review databases are migrated with `reviewer_id = "legacy"` for decisions made before this change. The older `{"tenant":"secret"}` configuration format remains supported as a single `admin` service principal, but explicit principal lists are recommended.
 
@@ -65,6 +65,7 @@ The browser frontend can send a local development key using `NEXT_PUBLIC_API_KEY
 |---|---|---|
 | GET | `/health` | Public health check |
 | GET | `/auth/me` | Return the authenticated tenant, principal subject, and role |
+| GET | `/audit/events` | List tenant-local request audit events (admin only; supports pagination and subject filtering) |
 | GET | `/documents` | List indexed documents and chunk counts |
 | POST | `/documents` | Upload PDF/TXT files and index their chunks |
 | DELETE | `/documents/{filename}` | Delete a document |
@@ -131,15 +132,21 @@ Use a held-out dataset and inspect false positives and false negatives before re
 
 ## Evaluation dashboard
 
-The Agent Operations workflow includes a human review gate for runs whose citation checks fail or retrieve no evidence. Use `GET /workflows/reviews/pending` to list flagged runs and `POST /workflows/runs/{run_id}/review` with an `approved` or `rejected` decision and optional note to record a final decision. A run can receive only one decision. The current local-development API does not authenticate reviewers or enforce reviewer identity; do not treat this as a production approval system.
+The Agent Operations workflow includes a human review gate for runs whose citation checks fail or retrieve no evidence. Use `GET /workflows/reviews/pending` to list flagged runs and `POST /workflows/runs/{run_id}/review` with an `approved` or `rejected` decision and optional note to record a final decision. A run can receive only one decision. The API requires a `reviewer` or `admin` principal and records the configured subject as the reviewer; historical decisions are marked `legacy`.
 
 Open `/agents/evaluations` from Agent Operations to run retrieval, answer-quality, or LLM-judge evaluations in the browser. Paste or edit a JSON dataset, choose top-k, run the suite, and inspect aggregate metrics and per-case failures. Completed reports are saved to the local SQLite database. The dashboard lists recent runs and can reopen each full report. Evaluation history is local to this single-instance development setup; it is not multi-user storage or a production retention system. Compare like-for-like runs only: retrieval and answer-quality metrics have different meanings, and answer-quality checks remain deterministic phrase-matching proxies.
+
+## Request audit trail
+
+Every authenticated API request receives an \`X-Request-ID\` response header and writes a tenant-local audit event with the principal subject and role, HTTP method, path, status code, duration, and timestamp. The browser can read the request ID because it is exposed through CORS. The \`GET /audit/events\` endpoint is restricted to \`admin\` principals and supports \`limit\`, \`offset\`, and an optional \`subject\` filter.
+
+Audit records deliberately exclude request bodies, document contents, API keys, and other headers. Public health/schema requests and CORS preflight requests are not recorded. Requests with invalid API keys cannot be attributed to a tenant and are written to server logs instead. Audit records are stored in the tenant's local SQLite file; they are useful for development traceability but are not tamper-proof, centralized, or a substitute for production SIEM/audit infrastructure.
 
 ## Security status
 
 The API now supports tenant-scoped API-key authentication, configured principal subjects and roles, separate local SQLite files per tenant, and reviewer attribution on workflow decisions. Production-mode startup fails if API keys are missing; the unauthenticated default-tenant mode is limited to local development. API keys are compared without storing them in the database, and request tenant context is isolated across concurrent requests.
 
-This is a security foundation, not a production security certification. The legacy Streamlit UI is disabled outside development because it accesses the default tenant's storage directly. Static API keys do not provide interactive sign-in, expiring sessions, or strong proof that the configured subject is the human using the key. Per-document permissions, identity-provider integration, secure key rotation, rate limiting, centralized audit logging, and production-grade shared database controls remain outstanding. The frontend's `NEXT_PUBLIC_API_KEY` is browser-visible and must only be used for local development. Do not expose the current deployment publicly until a server-side identity/session layer or trusted gateway and the remaining production controls are in place. Do not commit API keys or local database files.
+This is a security foundation, not a production security certification. The legacy Streamlit UI is disabled outside development because it accesses the default tenant's storage directly. Static API keys do not provide interactive sign-in, expiring sessions, or strong proof that the configured subject is the human using the key. Per-document permissions, identity-provider integration, secure key rotation, rate limiting, tamper-resistant centralized audit logging, and production-grade shared database controls remain outstanding. The frontend's `NEXT_PUBLIC_API_KEY` is browser-visible and must only be used for local development. Do not expose the current deployment publicly until a server-side identity/session layer or trusted gateway and the remaining production controls are in place. Do not commit API keys or local database files.
 ## Roadmap
 
 1. Extract and expose the existing knowledge engine through a stable API.
