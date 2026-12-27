@@ -63,8 +63,8 @@ def test_review_api_lists_pending_and_records_decision(monkeypatch):
     saved = {}
     monkeypatch.setattr(
         api, "save_workflow_review",
-        lambda run_id, decision, note: saved.update({
-            "run_id": run_id, "decision": decision, "note": note,
+        lambda run_id, decision, note, reviewer_id: saved.update({
+            "run_id": run_id, "decision": decision, "note": note, "reviewer_id": reviewer_id,
             "reviewed_at": "2026-12-27T00:00:02+00:00",
         }) or saved,
     )
@@ -84,6 +84,7 @@ def test_review_api_lists_pending_and_records_decision(monkeypatch):
     assert decision.json()["review"]["decision"] == "approved"
     assert detail.status_code == 200
     assert detail.json()["review"]["note"] == "Evidence manually checked."
+    assert detail.json()["review"]["reviewer_id"] == "local-developer"
 
 
 def test_review_api_rejects_missing_or_non_reviewable_runs(monkeypatch):
