@@ -205,3 +205,83 @@ def get_workflow_run(run_id):
         ).fetchone()
 
     return _workflow_run_from_row(row) if row else None
+
+
+
+def save_evaluation_run(run):
+    """Persist a completed evaluation and its complete diagnostic report."""
+    initialize_database()
+    with _connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO evaluation_runs (
+                run_id, evaluation_type, status, started_at, completed_at,
+                dataset_size, top_k, report_json, metrics_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run["run_id"],
+                run["evaluation_type"],
+                run.get("status", "completed"),
+                run["started_at"],
+                run["completed_at"],
+                run["dataset_size"],
+                run["top_k"],
+                json.dumps(run["report"]),
+                json.dumps(run["report"].get("metrics", {})),
+            )
+        )
+
+
+def list_evaluation_runs(limit=20, offset=0):
+    """Return compact evaluation summaries, newest first."""
+    initialize_database()
+    with _connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT run_id, evaluation_type, status, started_at, completed_at,
+                   dataset_size, top_k, metrics_json
+            FROM evaluation_runs
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset)
+        ).fetchall()
+
+    return [
+        {
+            "run_id": row["run_id"],
+            "evaluation_type": row["evaluation_type"],
+            "status": row["status"],
+            "started_at": row["started_at"],
+            "completed_at": row["completed_at"],
+            "dataset_size": row["dataset_size"],
+            "top_k": row["top_k"],
+            "metrics": json.loads(row["metrics_json"]),
+        }
+        for row in rows
+    ]
+
+
+def get_evaluation_run(run_id):
+    """Return a saved evaluation and full report, or None."""
+    initialize_database()
+    with _connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM evaluation_runs WHERE run_id = ?",
+            (run_id,)
+        ).fetchone()
+
+    if row is None:
+        return None
+    return {
+        "run_id": row["run_id"],
+        "evaluation_type": row["evaluation_type"],
+        "status": row["status"],
+        "started_at": row["started_at"],
+        "completed_at": row["completed_at"],
+        "dataset_size": row["dataset_size"],
+        "top_k": row["top_k"],
+        "metrics": json.loads(row["metrics_json"]),
+        "report": json.loads(row["report_json"]),
+    }
