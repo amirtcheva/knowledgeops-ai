@@ -14,10 +14,18 @@ type ChatTurn = { question: string; answer: string; sources: SearchResult[] };
 type ChatConversation = { id: string; title: string; turns: ChatTurn[]; updatedAt: string };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+
+const API_KEY = process.env.NEXT_PUBLIC_API_KEY || "";
+
+function apiFetch(input: string, init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  if (API_KEY) headers.set("X-API-Key", API_KEY);
+  return fetch(input, { ...init, headers });
+}
 const CONVERSATION_STORAGE_KEY = "knowledgeops-ai-conversation";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, init);
+  const response = await apiFetch(`${API_BASE}${path}`, init);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(body?.detail || `Request failed (${response.status})`);
@@ -240,7 +248,7 @@ export default function Home() {
     ]).slice(-12);
 
     try {
-      const response = await fetch(`${API_BASE}/ask/stream`, {
+      const response = await apiFetch(`${API_BASE}/ask/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: currentQuestion, conversation_history: history })

@@ -9,6 +9,14 @@ import {
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
+const API_KEY = process.env.NEXT_PUBLIC_API_KEY || "";
+
+function apiFetch(input: string, init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  if (API_KEY) headers.set("X-API-Key", API_KEY);
+  return fetch(input, { ...init, headers });
+}
+
 const retrievalExample = [
   {
     id: "replace-with-real-case",
@@ -145,7 +153,7 @@ export default function EvaluationDashboardPage() {
     setHistoryBusy(true);
     setHistoryError("");
     try {
-      const response = await fetch(`${API_BASE}/evaluations/runs?limit=20&offset=0`);
+      const response = await apiFetch(`${API_BASE}/evaluations/runs?limit=20&offset=0`);
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.detail || `History unavailable (${response.status}).`);
       setHistory(body.runs as EvaluationRunSummary[]);
@@ -164,7 +172,7 @@ export default function EvaluationDashboardPage() {
     setHistoryError("");
     setSelectedRunId(runId);
     try {
-      const response = await fetch(`${API_BASE}/evaluations/runs/${encodeURIComponent(runId)}`);
+      const response = await apiFetch(`${API_BASE}/evaluations/runs/${encodeURIComponent(runId)}`);
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.detail || `Could not load run (${response.status}).`);
       setReport({ ...body.report, evaluation_type: body.evaluation_type, run_id: body.run_id });
@@ -203,7 +211,7 @@ export default function EvaluationDashboardPage() {
 
     setBusy(true);
     try {
-      const response = await fetch(`${API_BASE}/evaluations/run`, {
+      const response = await apiFetch(`${API_BASE}/evaluations/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ evaluation_type: evaluationType, cases, top_k: Number(topK) })

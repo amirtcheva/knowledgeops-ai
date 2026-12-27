@@ -1,4 +1,6 @@
 
+import os
+
 import streamlit as st
 
 st.set_page_config(
@@ -6,6 +8,11 @@ st.set_page_config(
     page_icon="🧠",
     layout="wide"
 )
+
+if os.getenv("KNOWLEDGEOPS_ENVIRONMENT", "development").lower() != "development":
+    st.error("The legacy Streamlit interface is development-only. Use the authenticated FastAPI service.")
+    st.stop()
+
 
 
 from storage import (

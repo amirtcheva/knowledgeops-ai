@@ -66,6 +66,14 @@ type ResearchRun = {
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
+const API_KEY = process.env.NEXT_PUBLIC_API_KEY || "";
+
+function apiFetch(input: string, init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  if (API_KEY) headers.set("X-API-Key", API_KEY);
+  return fetch(input, { ...init, headers });
+}
+
 function duration(value: number) {
   return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(2)} s`;
 }
@@ -85,8 +93,8 @@ export default function AgentOperationsPage() {
   useEffect(() => {
     let cancelled = false;
     Promise.all([
-      fetch(`${API_BASE}/workflows/runs?limit=20`),
-      fetch(`${API_BASE}/workflows/reviews/pending?limit=20`)
+      apiFetch(`${API_BASE}/workflows/runs?limit=20`),
+      apiFetch(`${API_BASE}/workflows/reviews/pending?limit=20`)
     ])
       .then(async ([historyResponse, reviewResponse]) => {
         if (!historyResponse.ok || !reviewResponse.ok) throw new Error("Could not load workflow history.");
@@ -113,7 +121,7 @@ export default function AgentOperationsPage() {
   async function openSavedRun(runId: string) {
     setError("");
     try {
-      const response = await fetch(`${API_BASE}/workflows/runs/${encodeURIComponent(runId)}`);
+      const response = await apiFetch(`${API_BASE}/workflows/runs/${encodeURIComponent(runId)}`);
       if (!response.ok) throw new Error("Could not load the selected workflow run.");
       setRun(await response.json() as ResearchRun);
       setReviewNote("");
@@ -127,7 +135,7 @@ export default function AgentOperationsPage() {
     setReviewBusy(true);
     setError("");
     try {
-      const response = await fetch(`${API_BASE}/workflows/runs/${encodeURIComponent(run.run_id)}/review`, {
+      const response = await apiFetch(`${API_BASE}/workflows/runs/${encodeURIComponent(run.run_id)}/review`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ decision, note: reviewNote.trim() })
@@ -137,8 +145,8 @@ export default function AgentOperationsPage() {
       setRun({ ...run, review: body.review });
       setReviewNote("");
       const [historyResponse, pendingResponse] = await Promise.all([
-        fetch(`${API_BASE}/workflows/runs?limit=20`),
-        fetch(`${API_BASE}/workflows/reviews/pending?limit=20`)
+        apiFetch(`${API_BASE}/workflows/runs?limit=20`),
+        apiFetch(`${API_BASE}/workflows/reviews/pending?limit=20`)
       ]);
       if (historyResponse.ok) setHistory((await historyResponse.json()).runs as RunSummary[]);
       if (pendingResponse.ok) setPendingReviews((await pendingResponse.json()).runs as RunSummary[]);
@@ -156,7 +164,7 @@ export default function AgentOperationsPage() {
     setError("");
     setRun(null);
     try {
-      const response = await fetch(`${API_BASE}/workflows/research`, {
+      const response = await apiFetch(`${API_BASE}/workflows/research`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: question.trim(), top_k: Number(topK) })
@@ -167,8 +175,8 @@ export default function AgentOperationsPage() {
       }
       setRun(await response.json() as ResearchRun);
       const [historyResponse, pendingResponse] = await Promise.all([
-        fetch(`${API_BASE}/workflows/runs?limit=20`),
-        fetch(`${API_BASE}/workflows/reviews/pending?limit=20`)
+        apiFetch(`${API_BASE}/workflows/runs?limit=20`),
+        apiFetch(`${API_BASE}/workflows/reviews/pending?limit=20`)
       ]);
       if (historyResponse.ok) {
         const historyData = await historyResponse.json() as { runs: RunSummary[] };

@@ -1,13 +1,40 @@
 import sqlite3
 import json
+import re
+from contextvars import ContextVar
+from pathlib import Path
+
 import numpy as np
 from datetime import datetime, timezone
 
 DB_PATH = "knowledge_base.db"
+_CURRENT_TENANT = ContextVar("knowledgeops_tenant_id", default="default")
+_TENANT_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")
+
+
+def set_current_tenant(tenant_id):
+    """Set the request-scoped tenant and return a token for resetting it."""
+    if not isinstance(tenant_id, str) or not _TENANT_PATTERN.fullmatch(tenant_id):
+        raise ValueError("Invalid tenant identifier.")
+    return _CURRENT_TENANT.set(tenant_id)
+
+
+def reset_current_tenant(token):
+    """Restore the previous request-scoped tenant."""
+    _CURRENT_TENANT.reset(token)
+
+
+def _tenant_database_path():
+    tenant_id = _CURRENT_TENANT.get()
+    if tenant_id == "default":
+        return DB_PATH
+    path = Path(DB_PATH)
+    suffix = path.suffix or ".db"
+    return str(path.with_name(path.stem + "." + tenant_id + suffix))
 
 
 def _connect():
-    connection = sqlite3.connect(DB_PATH, timeout=30)
+    connection = sqlite3.connect(_tenant_database_path(), timeout=30)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA busy_timeout = 30000")
     return connection
