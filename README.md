@@ -55,7 +55,25 @@ Create a dataset from the template in `evals/dataset.example.json`. Replace the 
 python evaluation.py --dataset evals/my-dataset.json --top-k 5 --output evals/report.json
 ```
 
-The harness uses the currently indexed documents and embeddings. It does not call the answer-generation model, so retrieval experiments are repeatable without LLM token costs. A passing retrieval case is not proof that the generated answer is correct or faithful; answer quality requires a separate evaluation layer.
+The harness uses the currently indexed documents and embeddings. It does not call the answer-generation model, so retrieval experiments are repeatable without LLM token costs. A passing retrieval case is not proof that the generated answer is correct or faithful.
+
+## Answer-quality evaluation
+
+The answer evaluation harness runs retrieval and answer generation against a curated dataset, then reports:
+
+- **Required-fact coverage:** fraction of expected fact phrases present in generated answers.
+- **Answerable-case pass rate:** cases containing all required phrases, no forbidden phrases, and citations that match retrieved source filenames.
+- **Citation validity rate:** fraction of generated citations that refer to a retrieved source.
+- **Abstention accuracy:** share of intentionally unanswerable cases where retrieval returns no evidence and the assistant uses its standard abstention response.
+- **Overall case pass rate:** share of all cases meeting the deterministic checks.
+
+Create a dataset from `evals/answer-dataset.example.json`. Replace the sample content with questions, exact source filenames, required fact phrases, and optional forbidden phrases grounded in your own corpus.
+
+```bash
+python answer_evaluation.py --dataset evals/my-answer-dataset.json --top-k 5 --output evals/answer-report.json
+```
+
+This harness invokes the configured answer-generation provider for answerable cases and may incur model usage costs. Its fact checks use normalized phrase matching, not semantic interpretation. It is an explicit, reproducible quality proxy—not an LLM judge and not proof of factual correctness, completeness, or faithfulness. Human review remains necessary.
 
 ## Security status
 
@@ -66,5 +84,6 @@ This is an early local-development API. It does **not** yet implement authentica
 1. Extract and expose the existing knowledge engine through a stable API.
 2. Build the React + TypeScript application.
 3. Expand the research workflow with richer agent orchestration, human approvals, and durable run history.
-4. Move persistence to PostgreSQL/pgvector and introduce authentication, authorization, and tenant isolation.
-5. Add evaluation, tracing, and deployment automation.
+4. Add measurable retrieval and answer-quality evaluation, then surface evaluation trends in Agent Operations.
+5. Move persistence to PostgreSQL/pgvector and introduce authentication, authorization, and tenant isolation.
+6. Add production tracing and deployment automation.
