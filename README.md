@@ -17,6 +17,31 @@ An AI-powered knowledge operations platform evolving from a document RAG assista
 - **Web workspace:** Next.js and React interface for document management, grounded Q&A, Agent Operations, evaluation history, and SSO.
 - **Legacy UI:** Streamlit remains available for local development only; it exits when `KNOWLEDGEOPS_ENVIRONMENT` is not `development`.
 
+## Model Context Protocol (MCP)
+
+KnowledgeOps exposes its authenticated knowledge operations as a remote MCP server over Streamable HTTP. The MCP endpoint is:
+
+- Local API: `http://localhost:8000/mcp`
+- Render deployment: `https://knowledgeops-ai-iaxb.onrender.com/api/mcp`
+
+The MCP endpoint is mounted inside FastAPI and passes through the same OIDC session/API-key authentication, tenant selection, document-level visibility checks, request audit middleware, and HTTP rate limiting as the REST API. MCP clients must send a valid browser session cookie or a tenant-scoped `X-API-Key`; never embed a production API key in a public client or commit it to source control.
+
+Available tools:
+
+| Tool | Purpose | Access |
+|---|---|---|
+| `list_knowledge_documents` | List visible documents and chunk counts | Authenticated |
+| `search_knowledge` | Semantic search over visible documents with ranked excerpts | Authenticated |
+| `ask_knowledge` | Generate a grounded answer with retrieved evidence | Authenticated |
+| `run_knowledge_research` | Run and persist the multi-stage research workflow | Operator or admin |
+| `get_knowledge_research_run` | Retrieve a saved run visible to the principal | Authenticated |
+
+The research tool also consumes the API's stricter expensive-operation quota. The MCP transport itself does not grant permissions: the authenticated principal's role and document grants determine which data can be read. The MCP tools do not expose document deletion, permission changes, or approval decisions.
+
+For an MCP client that supports Streamable HTTP, configure the endpoint URL above and pass the same tenant-scoped API key used by the REST API in the `X-API-Key` request header, or use a supported OIDC session. Keep credentials in the MCP client's local secret/configuration store. For local development without configured API keys or OIDC, the API's development-only local principal is used; do not expose that mode to the network.
+
+This integration provides MCP interoperability and permission-aware tool access. It does not by itself add LangGraph orchestration, hybrid retrieval, a cross-company connector catalog, or autonomous documentation changes.
+
 ## Production-oriented Docker deployment
 
 A separate production Compose profile is provided for a single-host deployment behind Caddy. It runs the Next.js workspace, FastAPI, PostgreSQL with pgvector, Redis, and Caddy as the only publicly exposed service. Caddy terminates HTTPS and routes `/api/*` to FastAPI while serving the web app at the root origin; the API therefore receives same-origin browser requests and can use secure session cookies.
