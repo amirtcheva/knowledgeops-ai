@@ -39,4 +39,5 @@ USER app
 
 EXPOSE 10000
 
-CMD ["sh", "-c", "uvicorn api:app --host 127.0.0.1 --port 8000 & exec nginx -g 'daemon off;'"]
+# Render runs the container as the unprivileged app user; keep Nginx's PID file in a writable location.
+CMD ["sh", "-c", "uvicorn api:app --host 127.0.0.1 --port 8000 & exec nginx -g 'daemon off; pid /tmp/nginx.pid;'"]
