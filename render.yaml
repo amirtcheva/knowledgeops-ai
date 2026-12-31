@@ -21,7 +21,7 @@ services:
       - key: KNOWLEDGEOPS_OIDC_CLIENT_SECRET
         sync: false
       - key: KNOWLEDGEOPS_OIDC_REDIRECT_URI
-        value: https://knowledgeops-ai.onrender.com/api/auth/callback
+        value: https://knowledgeops-ai-iaxb.onrender.com/api/auth/callback
       - key: KNOWLEDGEOPS_OIDC_EMAIL_PRINCIPALS
         sync: false
       - key: KNOWLEDGEOPS_SESSION_SECRET
@@ -29,8 +29,8 @@ services:
       - key: KNOWLEDGEOPS_SESSION_SAME_SITE
         value: lax
       - key: KNOWLEDGEOPS_WEB_ORIGIN
-        value: https://knowledgeops-ai.onrender.com
+        value: https://knowledgeops-ai-iaxb.onrender.com
       - key: CORS_ORIGINS
-        value: https://knowledgeops-ai.onrender.com
+        value: https://knowledgeops-ai-iaxb.onrender.com
       - key: GROQ_API_KEY
         sync: false
