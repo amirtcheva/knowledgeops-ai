@@ -42,7 +42,7 @@ from storage import (
 from vector_store import create_embeddings, search_documents
 from rate_limit import create_rate_limiter, rate_limit_settings
 from observability import annotate_request_span, configure_tracing, shutdown_tracing
-from mcp_server import mcp
+from mcp_server import create_mcp_server
 
 logger = logging.getLogger(__name__)
 rate_limiter = create_rate_limiter()
@@ -576,11 +576,13 @@ class WorkflowReviewRequest(BaseModel):
 
 
 _mcp_session_context = None
+mcp_server = None
+mcp_mount = None
 
 
 @app.on_event("startup")
 async def startup() -> None:
-    global _mcp_session_context
+    global _mcp_session_context, mcp_server
     validate_auth_configuration()
     rate_limit_settings()
     if not configured_api_keys() and oidc_settings() is None:
@@ -588,9 +590,11 @@ async def startup() -> None:
             "API authentication is disabled in development; bind the API to localhost only."
         )
     initialize_database()
-    # Mounted MCP apps do not run their own lifespan. Start their session
-    # manager from the host FastAPI application's startup lifecycle.
-    _mcp_session_context = mcp.session_manager.run()
+    # A fresh manager is required for every host-app lifespan (including repeated
+    # TestClient lifespans). Mounted MCP apps do not run their own lifespan.
+    mcp_server = create_mcp_server()
+    mcp_mount.app = mcp_server.streamable_http_app()
+    _mcp_session_context = mcp_server.session_manager.run()
     await _mcp_session_context.__aenter__()
 
 
@@ -1169,5 +1173,8 @@ def decide_workflow_review(
 configure_tracing(app)
 
 # Keep the MCP endpoint inside the authenticated FastAPI middleware stack.
-# The Streamable HTTP endpoint is available at /mcp (or /api/mcp behind Render Nginx).
-app.mount("/", mcp.streamable_http_app())
+# The mount's app is refreshed on each host lifespan because the SDK's session
+# manager is intentionally single-use.
+mcp_server = create_mcp_server()
+app.mount("/", mcp_server.streamable_http_app())
+mcp_mount = app.router.routes[-1]
