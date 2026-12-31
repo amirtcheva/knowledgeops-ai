@@ -33,7 +33,7 @@ The frontend and API share one `onrender.com` origin. This is intentional: `onre
 2. Create an OAuth client ID of type **Web application**.
 3. Add this exact Authorized redirect URI:
 
-   `https://knowledgeops-ai.onrender.com/api/auth/callback`
+   `https://knowledgeops-ai-iaxb.onrender.com/api/auth/callback`
 
 4. Copy the OAuth client ID and client secret. They belong in the Render API environment, not in the frontend.
 
@@ -67,9 +67,9 @@ Groq's free limits are model-specific and can change. Review [Groq's current rat
 
 The expected URLs are:
 
-- Frontend: [https://knowledgeops-ai.onrender.com](https://knowledgeops-ai.onrender.com)
-- API health: [https://knowledgeops-ai.onrender.com/api/health](https://knowledgeops-ai.onrender.com/api/health)
-- API readiness: [https://knowledgeops-ai.onrender.com/api/ready](https://knowledgeops-ai.onrender.com/api/ready)
+- Frontend: [https://knowledgeops-ai-iaxb.onrender.com](https://knowledgeops-ai-iaxb.onrender.com)
+- API health: [https://knowledgeops-ai-iaxb.onrender.com/api/health](https://knowledgeops-ai-iaxb.onrender.com/api/health)
+- API readiness: [https://knowledgeops-ai-iaxb.onrender.com/api/ready](https://knowledgeops-ai-iaxb.onrender.com/api/ready)
 
 ## 5. Seed the fictional demo corpus
 
@@ -91,7 +91,7 @@ Run the command from the repository root. The seed script creates embeddings loc
 4. Confirm the demo documents appear, then try a grounded question and inspect its cited sources.
 5. Upload a small PDF or TXT file and confirm it appears after refreshing the page.
 
-If login fails, verify the callback URI exactly matches the Google OAuth client, the email is verified in Google's ID token, and the email allowlist JSON is valid. If browser requests fail, verify `CORS_ORIGINS` and `KNOWLEDGEOPS_WEB_ORIGIN` exactly match `https://knowledgeops-ai.onrender.com`.
+If login fails, verify the callback URI exactly matches the Google OAuth client, the email is verified in Google's ID token, and the email allowlist JSON is valid. If browser requests fail, verify `CORS_ORIGINS` and `KNOWLEDGEOPS_WEB_ORIGIN` exactly match `https://knowledgeops-ai-iaxb.onrender.com`.
 
 ## Operational notes
 
