@@ -102,7 +102,7 @@ def ask_knowledge(question: str, ctx: Context) -> dict[str, Any]:
         return {
             "answer": "No documents are available to this principal.",
             "sources": [],
-            "grounded": False,
+            "has_evidence": False,
         }
     evidence = search_documents(
         normalized_question, documents, embeddings, sources=sources, top_k=4
@@ -111,16 +111,17 @@ def ask_knowledge(question: str, ctx: Context) -> dict[str, Any]:
         return {
             "answer": "I cannot find sufficient evidence in the available documents.",
             "sources": [],
-            "grounded": False,
+            "has_evidence": False,
         }
     answer = generate_answer(normalized_question, evidence, [])
     return {
         "answer": answer,
         "sources": evidence,
-        "grounded": True,
+        "has_evidence": True,
         "grounding_note": (
-            "Sources are retrieved evidence, not an independent guarantee of factual correctness. "
-            "Verify important claims against the cited documents."
+            "The answer was generated from retrieved evidence, but this tool does not run the separate "
+            "LLM grounding judge. Retrieved sources are not an independent guarantee of factual correctness; "
+            "verify important claims against the cited documents."
         ),
     }
 
