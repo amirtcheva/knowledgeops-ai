@@ -42,6 +42,7 @@ from storage import (
 from vector_store import create_embeddings, search_documents
 from rate_limit import create_rate_limiter, rate_limit_settings
 from observability import annotate_request_span, configure_tracing, shutdown_tracing
+from mcp_server import mcp
 
 logger = logging.getLogger(__name__)
 rate_limiter = create_rate_limiter()
@@ -574,8 +575,12 @@ class WorkflowReviewRequest(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
+_mcp_session_context = None
+
+
 @app.on_event("startup")
-def startup() -> None:
+async def startup() -> None:
+    global _mcp_session_context
     validate_auth_configuration()
     rate_limit_settings()
     if not configured_api_keys() and oidc_settings() is None:
@@ -583,11 +588,19 @@ def startup() -> None:
             "API authentication is disabled in development; bind the API to localhost only."
         )
     initialize_database()
+    # Mounted MCP apps do not run their own lifespan. Start their session
+    # manager from the host FastAPI application's startup lifecycle.
+    _mcp_session_context = mcp.session_manager.run()
+    await _mcp_session_context.__aenter__()
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    """Flush telemetry and close shared infrastructure clients cleanly."""
+    """Flush MCP sessions, telemetry, and shared infrastructure clients cleanly."""
+    global _mcp_session_context
+    if _mcp_session_context is not None:
+        await _mcp_session_context.__aexit__(None, None, None)
+        _mcp_session_context = None
     await rate_limiter.close()
     shutdown_tracing()
 
@@ -1154,3 +1167,7 @@ def decide_workflow_review(
 
 # Instrument the completed FastAPI application only when an OTLP endpoint is configured.
 configure_tracing(app)
+
+# Keep the MCP endpoint inside the authenticated FastAPI middleware stack.
+# The Streamable HTTP endpoint is available at /mcp (or /api/mcp behind Render Nginx).
+app.mount("/", mcp.streamable_http_app())
