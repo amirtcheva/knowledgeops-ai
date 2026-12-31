@@ -17,14 +17,11 @@ from agent_workflows import run_research_workflow
 from rag import generate_answer
 from vector_store import search_documents
 
-mcp = MCPServer(
-    "KnowledgeOps AI",
-    instructions=(
-        "Search and ask questions about the authenticated user's organizational "
-        "knowledge. Answers must be grounded in returned source excerpts. "
-        "Research workflows require an operator or admin principal. Never infer "
-        "access to documents outside the authenticated tenant or document grants."
-    ),
+MCP_INSTRUCTIONS = (
+    "Search and ask questions about the authenticated user's organizational "
+    "knowledge. Answers must be grounded in returned source excerpts. "
+    "Research workflows require an operator or admin principal. Never infer "
+    "access to documents outside the authenticated tenant or document grants."
 )
 
 
@@ -56,7 +53,6 @@ def _visible_documents(principal: dict[str, str]):
     )
 
 
-@mcp.tool()
 def list_knowledge_documents(ctx: Context) -> dict[str, Any]:
     """List document names and indexed chunk counts visible to the current principal."""
     principal = _principal_from_context(ctx)
@@ -72,7 +68,6 @@ def list_knowledge_documents(ctx: Context) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
 def search_knowledge(query: str, ctx: Context, top_k: int = 5) -> dict[str, Any]:
     """Search authorized organizational knowledge and return ranked source excerpts."""
     principal = _principal_from_context(ctx)
@@ -90,7 +85,6 @@ def search_knowledge(query: str, ctx: Context, top_k: int = 5) -> dict[str, Any]
     return {"query": normalized_query, "results": results}
 
 
-@mcp.tool()
 def ask_knowledge(question: str, ctx: Context) -> dict[str, Any]:
     """Generate an answer grounded in authorized documents and return its evidence."""
     principal = _principal_from_context(ctx)
@@ -126,7 +120,6 @@ def ask_knowledge(question: str, ctx: Context) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
 async def run_knowledge_research(
     question: str, ctx: Context, top_k: int = 4
 ) -> dict[str, Any]:
@@ -168,7 +161,6 @@ async def run_knowledge_research(
     return result
 
 
-@mcp.tool()
 def get_knowledge_research_run(run_id: str, ctx: Context) -> dict[str, Any]:
     """Retrieve a saved research run visible to the authenticated principal."""
     principal = _principal_from_context(ctx)
@@ -182,3 +174,14 @@ def get_knowledge_research_run(run_id: str, ctx: Context) -> dict[str, Any]:
     if run is None:
         raise ValueError("Research run not found or not accessible.")
     return run
+
+
+def create_mcp_server() -> MCPServer:
+    """Create a fresh MCP server instance for one ASGI application lifespan."""
+    server = MCPServer("KnowledgeOps AI", instructions=MCP_INSTRUCTIONS)
+    server.tool()(list_knowledge_documents)
+    server.tool()(search_knowledge)
+    server.tool()(ask_knowledge)
+    server.tool()(run_knowledge_research)
+    server.tool()(get_knowledge_research_run)
+    return server
